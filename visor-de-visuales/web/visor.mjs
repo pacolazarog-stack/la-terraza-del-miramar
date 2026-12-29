@@ -205,6 +205,7 @@ function beginLoad(name){
   currentLoad=name;
   $('loadPanel').hidden=false;
   $('loadPanel').dataset.state='busy';
+  $('loadBadge').textContent='CARGANDO';
   $('loadDismiss').disabled=true;
   loadButtons.forEach(id=>{$(id).disabled=true;});
   stageLoad('Preparando la lectura');
@@ -213,13 +214,13 @@ function stageLoad(stage,percent){
   if(currentLoad===null)return;
   $('loadMessage').textContent=currentLoad+' · '+stage;
   $('loadPercent').textContent=percent===undefined?'':percent+' %';
-  const bar=$('loadProgress');bar.hidden=false;
-  if(percent===undefined)bar.removeAttribute('value');
-  else bar.value=percent;
+  const bar=$('loadProgress');bar.hidden=percent===undefined;
+  bar.value=percent??0;
 }
 function finishLoad(stage,error=false){
   stageLoad(stage,error?undefined:100);
   $('loadPanel').dataset.state=error?'error':'done';
+  $('loadBadge').textContent=error?'CARGA DETENIDA':'CARGA COMPLETA';
   $('loadProgress').hidden=error;
   $('loadDismiss').disabled=false;
   loadButtons.forEach(id=>{$(id).disabled=false;});
@@ -239,6 +240,41 @@ function readWithProgress(file,method){
     if(method==='text')reader.readAsText(file);
     else reader.readAsArrayBuffer(file);
   });
+}
+async function readLargePTS(file){
+  const limit=200000, chunkSize=2*1024*1024, points=[];
+  let carry='', count=0, row=0, seed=18341, seenHeader=false;
+  const decoder=new TextDecoder();
+  function take(line){
+    row++;
+    const text=line.trim();
+    if(!text||text.startsWith('#'))return;
+    if(!seenHeader && /^\d+$/.test(text)){seenHeader=true;return;}
+    seenHeader=true;
+    count++;
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const slot=count<=limit?count-1:Math.floor(seed/4294967296*count);
+    if(slot>=limit)return;
+    const values=text.split(/\s+/).map(Number);
+    if(![3,4,6,7].includes(values.length)||!values.every(Number.isFinite))throw Error('Fila PTS inválida: '+row);
+    const rgb=values.length>=6?values.slice(-3):[117,143,161];
+    if(rgb.some(c=>c<0||c>255))throw Error('Color PTS fuera del intervalo 0–255 en la fila '+row);
+    points[slot]={p:values.slice(0,3),rgb};
+  }
+  stageLoad('Leyendo por bloques y seleccionando puntos',0);
+  for(let offset=0;offset<file.size;offset+=chunkSize){
+    const end=Math.min(offset+chunkSize,file.size);
+    const part=await file.slice(offset,end).arrayBuffer();
+    const lines=(carry+decoder.decode(part,{stream:end<file.size})).split('\n');
+    carry=lines.pop();
+    if(carry.length>16384)throw Error('El archivo no contiene filas PTS de texto válidas.');
+    for(const line of lines)take(line);
+    stageLoad('Leyendo por bloques · '+count.toLocaleString('es')+' filas de puntos',Math.min(99,Math.floor(100*end/file.size)));
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(carry)take(carry);
+  if(!points.length)throw Error('El PTS no contiene puntos.');
+  return {points,count};
 }
 function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
 const help=$('controlHelp');
@@ -1112,12 +1148,21 @@ $('cloudFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   beginLoad(file.name);
   try{
-    if(file.size>32*1024*1024)throw Error('Selecciona un archivo de hasta 32 MB.');
-    const contents=await readWithProgress(file,'text');
-    stageLoad('Preparando puntos y colores');await nextPaint();
-    cloudSource={points:/\.pts$/i.test(file.name)?parsePTS(contents):parseCloud(contents),name:file.name};
+    const pts=/\.pts$/i.test(file.name);
+    if(!pts&&file.size>32*1024*1024)throw Error('Este formato admite hasta 32 MB. Para una nube grande, utiliza PTS.');
+    let points,count;
+    if(pts){
+      ({points,count}=await readLargePTS(file));
+    }else{
+      const contents=await readWithProgress(file,'text');
+      stageLoad('Preparando puntos y colores');await nextPaint();
+      points=parseCloud(contents);count=points.length;
+    }
+    stageLoad('Preparando la vista');await nextPaint();
+    cloudSource={points,name:file.name};
     if(!placeCloud())throw Error($('cloudStatus').textContent);
-    finishLoad(cloudSource.points.length.toLocaleString('es')+' puntos preparados');
+    const result=points.length.toLocaleString('es')+' puntos preparados'+(count>points.length?' de '+count.toLocaleString('es')+' leídos (muestra)':'');
+    finishLoad(result);
   }catch(err){$('cloudStatus').textContent=err.message;finishLoad(err.message,true);}
   finally{e.target.value='';}
 };
