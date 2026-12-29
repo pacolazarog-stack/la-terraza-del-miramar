@@ -15,7 +15,7 @@
 <label id="zlabel">Cota Z (m)</label><input id="z" aria-labelledby="zlabel" type="number" step="any">
 <label>Paso de muestreo (m)<input id="step" type="number" min=".001" step="any" value=".05"></label>
 <div class="row"><button class="primary" id="run">Calcular</button><button id="export" disabled>Exportar JSON</button></div><div id="summary" aria-live="polite"></div></aside>
-<section><nav aria-label="Vista"><button data-view="plan">Planta</button><button data-view="elev">Alzado</button><button data-view="axon">Axonometría</button><button data-view="eye">Desde el ojo</button></nav>
+<section><nav aria-label="Vista"><button data-view="plan">Planta</button><button data-view="elev">Alzado</button><button data-view="axon">Axonometría</button><button data-view="eye">Desde el ojo</button><button id="mouseLook" aria-pressed="false">Orientar con el ratón</button></nav>
 <canvas aria-label="Representación de huecos, obstáculos y visuales"></canvas>
 <div class="legend"><span>Gris · obstáculos</span><span>Azul · huecos</span><span>Violeta · puntos de la matriz</span><span>Verde · rayos libres</span><span>Discontinuo · límite del haz</span></div><p id="message" aria-live="polite"></p></section></main>
 <script type="module" src="./visor.mjs"></script>
