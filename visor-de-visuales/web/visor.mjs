@@ -134,6 +134,23 @@ export function planarize(points,tolerance,cell){
   }
   return {patches,assigned,planeCount};
 }
+export function rigid(point,origin,angle,inverse=false){
+  const c=Math.cos(angle),s=Math.sin(angle);
+  const [x,y,z]=inverse?sub(point,origin):point;
+  return inverse?[c*x+s*y,c*y-s*x,z]:add([c*x-s*y,s*x+c*y,z],origin);
+}
+export function geoFrame(directory,keys,width,height){
+  const {ModelTransformation:m,ModelPixelScale:scale,ModelTiepoint:tie}=directory;
+  const pixels=[[0,0],[width,0],[0,height],[width,height]];
+  let world=null;
+  if(m)world=pixels.map(([x,y])=>[m[0]*x+m[1]*y+m[3],m[4]*x+m[5]*y+m[7],0]);
+  else if(scale&&tie){
+    const [sx,sy]=scale,[i,j,,e,n]=tie;
+    world=pixels.map(([x,y])=>[e+(x-i)*sx,n-(y-j)*sy,0]);
+  }
+  return {world,epsg:keys.ProjectedCSTypeGeoKey,
+    metric:keys.GTModelTypeGeoKey===1&&(!keys.ProjLinearUnitsGeoKey||keys.ProjLinearUnitsGeoKey===9001)};
+}
 if(typeof document!=='undefined') main();
 function main(){
 const $=id=>document.getElementById(id);
@@ -141,6 +158,11 @@ const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const help=$('controlHelp');
 const helpText={
+  orthoOpen:'Carga un GeoTIFF métrico o una imagen de colocación manual.',
+  pickOrigin:'Pulsa y elige sobre la ortofoto dónde situar el origen local.',
+  fitOrtho:'Encuadra toda la ortofoto en planta.',
+  applyCloud:'Coloca la nube con el sistema y los ajustes indicados.',
+
   cloudDemo:'Carga una nube sintética coloreada con un hueco para probar la simplificación.',
   openCloud:'Carga puntos X Y Z en metros, con color R G B opcional de 0 a 255. Admite XYZ, TXT y CSV.',
   reduceCloud:'Busca superficies coplanares y dibuja celdas del color medio donde hay muestras.',
@@ -212,6 +234,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape')hideHelp();}
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
 let face='front', cubeOrientation='';
 let cloud=[], simplified=[], cloudBounds=[], cloudAlone=false;
+let ortho=null, fitRaster=false, pickOrigin=false, cloudSource=null;
 let zoom=1, showGrid=true, pan=[0,0], saved=[], storageKey='', selectedSaved=null;
 let model, results, panorama, view='plan', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
@@ -427,7 +450,7 @@ function draw(){
     view==='elev'?({front:'Alzado frontal',back:'Alzado posterior',right:'Alzado derecho',left:'Alzado izquierdo'}[face]||'Alzado frontal'):(view==='axon'&&cubeOrientation?cubeOrientation:names[view]);
   $('mouseLook').setAttribute('aria-pressed',String(mouseLook));
   renderCube();
-  unproject=null; stationMarks=[], hoverPoint=null, coneEdges=[], hoveredEdge=null, coneDrag=false;
+  unproject=null;stationMarks=[];coneEdges=[];eyeMark=null;aimHandle=null;
   if(!model||!eye().every(Number.isFinite))return;
   const cloudMode=$('cloudMode').value;
   const p=eye(), panoramic=$('beam').value==='sphere', currentScene=model.escenarios[scene()], tri=currentScene.triangulos_opacos, holes=model.huecos.map(shape);
@@ -446,7 +469,8 @@ function draw(){
       view==='elev'?q=>[sign*q[horizontal],q[2]]:q=>[dot(q,r),dot(q,up)];
     depth=q=>dot(q,sight);
     const bounds=[Infinity,Infinity,-Infinity,-Infinity];
-    for(const q of [p,...(panorama?panorama.plan.map(r=>r.extremo):[]),...(panorama&&view!=='plan'?[[p[0],p[1],p[2]+value('radius')],[p[0],p[1],p[2]-value('radius')]]:[]),...(cloudMode==='off'?[]:cloudBounds),...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
+    const raster=view==='plan'&&ortho?orthoCorners():[];
+    for(const q of [p,...(fitRaster?raster:[]),...(panorama?panorama.plan.map(r=>r.extremo):[]),...(panorama&&view!=='plan'?[[p[0],p[1],p[2]+value('radius')],[p[0],p[1],p[2]-value('radius')]]:[]),...(cloudMode==='off'?[]:cloudBounds),...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
       const [x,y]=axes(q);
       bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
       bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
@@ -456,6 +480,12 @@ function draw(){
     const ox=w/2-scale*(x0+x1)/2+pan[0], oy=h/2+scale*(y0+y1)/2+pan[1];
     project=q=>{const [x,y]=axes(q);return [ox+x*scale,oy-y*scale];};
     unproject=(x,y)=>[(x-ox)/scale,(oy-y)/scale];
+    if(raster.length){
+      const [a,b,c]=raster.map(project),{width,height}=ortho.bitmap;
+      ctx.save();ctx.globalAlpha=value('orthoOpacity');
+      ctx.transform((b[0]-a[0])/width,(b[1]-a[1])/width,(c[0]-a[0])/height,(c[1]-a[1])/height,a[0],a[1]);
+      ctx.drawImage(ortho.bitmap,0,0);ctx.restore();
+    }
     if(view!=='axon'&&showGrid){
       ctx.strokeStyle='#dae2eb';ctx.fillStyle='#496478';ctx.font='12px system-ui';
       const inc=10**Math.ceil(Math.log10(30/scale));
@@ -466,6 +496,11 @@ function draw(){
         const py=oy-y*scale;ctx.beginPath();ctx.moveTo(0,py);ctx.lineTo(w,py);ctx.stroke();ctx.fillText(Number(y.toPrecision(5)),5,py-3);
       }
     }
+  }
+  if(view==='plan'&&ortho){
+    const [x,y]=project([0,0,0]);ctx.save();ctx.strokeStyle='#102f5a';ctx.fillStyle='#102f5a';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(x-9,y);ctx.lineTo(x+9,y);ctx.moveTo(x,y-9);ctx.lineTo(x,y+9);ctx.stroke();
+    ctx.font='12px system-ui';ctx.fillText('Origen 0,0',x+11,y-8);ctx.restore();
   }
   function line(points,color,fill,dash=[]){
     if(camera) {
@@ -805,6 +840,90 @@ function loadView(index){
 }
 $('saveView').onclick=saveView;
 $('savedName').addEventListener('keydown',e=>{if(e.key==='Enter')saveView();});
+const degrees=n=>n*Math.PI/180;
+const read=id=>value(id)||0;
+const origin=()=>['originE','originN','originZ'].map(read);
+const heading=()=>degrees(read('originAngle'));
+function orthoCorners(){
+  if($('orthoRef').value==='absolute' && ortho.world){
+    return ortho.world.map(p=>rigid(p,origin(),heading(),true));
+  }
+  const corner=[read('orthoX'),read('orthoY'),0], angle=degrees(read('orthoAngle'));
+  const step=Math.max(.000001,read('orthoScale'));
+  return [[0,0,0],[ortho.width*step,0,0],[0,-ortho.height*step,0],[ortho.width*step,-ortho.height*step,0]]
+    .map(p=>rigid(p,corner,angle));
+}
+async function decodeOrtho(file){
+  if(!/\.tiff?$/i.test(file.name)){
+    const bitmap=await createImageBitmap(file);
+    return {bitmap,width:bitmap.width,height:bitmap.height};
+  }
+  const {fromBlob}=await import('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm');
+  const tiff=await fromBlob(file), image=await tiff.getImage();
+  const width=image.getWidth(),height=image.getHeight();
+  const reference=geoFrame(image.getFileDirectory(),image.getGeoKeys(),width,height);
+  const scale=Math.min(1,2400/Math.max(width,height)), outW=Math.round(width*scale),outH=Math.round(height*scale);
+  const bytes=await image.readRGB({width:outW,height:outH,interleave:true,enableAlpha:true});
+  const channels=bytes.length/(outW*outH);
+  if(channels!==3&&channels!==4)throw Error('Formato de color del GeoTIFF no admitido.');
+  const rgba=new Uint8ClampedArray(outW*outH*4);
+  for(let i=0;i<outW*outH;i++){
+    rgba.set(bytes.subarray(i*channels,i*channels+3),i*4);
+    rgba[i*4+3]=channels===4?bytes[i*channels+3]:255;
+  }
+  const bitmap=await createImageBitmap(new ImageData(rgba,outW,outH));
+  return {bitmap,width,height,...reference};
+}
+function fitOrtho(){
+  if(!ortho)return;
+  view='plan';face='top';fitRaster=true;zoom=1;pan=[0,0];draw();
+}
+$('orthoOpen').onclick=()=>$('orthoFile').click();
+$('orthoFile').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  $('orthoStatus').textContent='Leyendo la ortofoto…';
+  try{
+    const next=await decodeOrtho(file);
+    ortho?.bitmap.close?.();ortho=next;
+    const valid=!!(ortho.world&&ortho.metric);
+    $('orthoRef').options[0].disabled=!valid;
+    $('orthoRef').value=valid?'absolute':'relative';
+    if(valid){
+      const [a,b,,d]=ortho.world;
+      $('originE').value=((a[0]+d[0])/2).toFixed(4);
+      $('originN').value=((a[1]+d[1])/2).toFixed(4);
+      $('orthoScale').value=(norm(sub(b,a))/ortho.width).toFixed(8);
+    }
+    $('orthoX').value=-ortho.width*read('orthoScale')/2;
+    $('orthoY').value=ortho.height*read('orthoScale')/2;
+    $('orthoStatus').textContent=file.name+' · '+(valid?(ortho.epsg?'EPSG:'+ortho.epsg:'proyección métrica')+' · origen inicial en el centro.':'Indica el origen, escala y giro relativos.');
+    if(cloudSource)placeCloud();
+    fitOrtho();
+  }catch(err){$('orthoStatus').textContent='No se pudo leer la imagen: '+err.message;}
+  finally{e.target.value='';}
+};
+$('fitOrtho').onclick=fitOrtho;
+$('pickOrigin').onclick=()=>{
+  if(!ortho?.metric||$('orthoRef').value!=='absolute'){$('orthoStatus').textContent='Carga un GeoTIFF métrico.';return;}
+  pickOrigin=!pickOrigin;$('pickOrigin').setAttribute('aria-pressed',String(pickOrigin));
+  if(pickOrigin){fitOrtho();$('orthoStatus').textContent='Pulsa sobre la imagen para fijar el origen local.';}
+};
+for(const id of ['orthoRef','originE','originN','originAngle','originZ','orthoX','orthoY','orthoScale','orthoAngle','orthoOpacity']){
+  $(id).oninput=()=>{if(id.startsWith('origin')&&cloudSource&&$('cloudRef').value==='absolute')placeCloud();draw();};
+}
+function transformedCloud(raw){
+  const absolute=$('cloudRef').value==='absolute';
+  if(absolute&&!(ortho?.metric&&ortho.world))throw Error('Para usar coordenadas absolutas, carga una ortofoto métrica de la misma proyección.');
+  const offset=['cloudX','cloudY','cloudZ'].map(read), angle=degrees(read('cloudAngle'));
+  return raw.map(({p,rgb})=>({p:rigid(absolute?rigid(p,origin(),heading(),true):p,offset,angle),rgb}));
+}
+function placeCloud(){
+  if(!cloudSource)return;
+  try{importCloud(transformedCloud(cloudSource.points),cloudSource.name);}
+  catch(err){$('cloudStatus').textContent=err.message;}
+}
+$('applyCloud').onclick=placeCloud;
+$('cloudRef').onchange=placeCloud;
 function importCloud(parsed,name){
   const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
   for(const {p} of parsed)for(let i=0;i<3;i++){min[i]=Math.min(min[i],p[i]);max[i]=Math.max(max[i],p[i]);}
@@ -831,13 +950,13 @@ $('cloudDemo').onclick=()=>{
     if(Math.abs(y)<.8 && z>.5 && z<2.1)continue;
     points.push({p:[4.3+.008*Math.sin(i+j),y,z],rgb:[120+i,145,200-j]});
   }
-  view='axon';importCloud(points,'Nube sintética');
+  view='axon';$('cloudRef').value='relative';cloudSource={points,name:'Nube sintética'};placeCloud();
 };
 $('cloudFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   try{
     if(file.size>32*1024*1024)throw Error('Selecciona un archivo de hasta 32 MB.');
-    importCloud(parseCloud(await file.text()),file.name);
+    cloudSource={points:parseCloud(await file.text()),name:file.name};placeCloud();
   }catch(err){$('cloudStatus').textContent=err.message;}
   finally{e.target.value='';}
 };
@@ -900,6 +1019,15 @@ $('export').onclick=()=>{
 canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
   const px=e.clientX-rect.left,py=e.clientY-rect.top;
+  if(pickOrigin&&view==='plan'&&unproject&&e.button===0){
+    const [x,y]=unproject(px,py);
+    const [east,north]=rigid([x,face==='bottom'?-y:y,0],origin(),heading());
+    $('originE').value=east.toFixed(4);$('originN').value=north.toFixed(4);
+    pickOrigin=false;$('pickOrigin').setAttribute('aria-pressed','false');
+    $('orthoStatus').textContent='Origen local: E '+east.toFixed(3)+' m · N '+north.toFixed(3)+' m.';
+    if(cloudSource&&$('cloudRef').value==='absolute')placeCloud();
+    draw();return;
+  }
   if(e.button===0&&nearAim(px,py)){
     directionDrag=true;hideHelp();canvas.style.cursor='grabbing';canvas.setPointerCapture(e.pointerId);return;
   }
@@ -991,8 +1119,10 @@ canvas.onpointermove=e=>{
     }else{
       const [x,y]=unproject(px,py);
       const Y=face==='bottom'?-y:y;
-      showHelp(null,e.clientX,e.clientY,
-        'Posición libre · X '+coordinateFormat.format(x)+' m · Y '+coordinateFormat.format(Y)+' m');
+      const mapped=ortho?.metric&&$('orthoRef').value==='absolute'?rigid([x,Y,0],origin(),heading()):null;
+      showHelp(null,e.clientX,e.clientY,'X '+coordinateFormat.format(x)+' m · Y '+coordinateFormat.format(Y)+' m'+
+        (mapped?' · E '+coordinateFormat.format(mapped[0])+' m · N '+coordinateFormat.format(mapped[1])+' m':''));
+
     }
     return;
   }
@@ -1037,3 +1167,4 @@ canvas.ondblclick=e=>{
 new ResizeObserver(draw).observe(canvas);
 $('demo').click();
 }
+
