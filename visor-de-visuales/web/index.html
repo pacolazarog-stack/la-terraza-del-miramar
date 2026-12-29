@@ -41,8 +41,20 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <label>Referencia vertical<select id="level"><option value="">Cota Z absoluta</option></select></label>
 <div class="row"><label>Cota base (m)<input id="base" type="number" step="any" value="0"></label><label>Entre plantas (m)<input id="rise" type="number" min=".01" step="any" value="3"></label></div>
 <div class="row"><label><span id="zlabel">Cota Z (m)</span><input id="z" type="number" step="any"></label><label>Paso de muestreo (m)<input id="step" type="number" min=".001" step="any" value=".05"></label></div></div></details>
+<details><summary>Ortofoto y origen</summary><div class="panelbody">
+<button id="orthoOpen">Abrir ortofoto</button><input id="orthoFile" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp" hidden>
+<label>Referencia de imagen<select id="orthoRef"><option value="absolute">Absoluta · GeoTIFF</option><option value="relative">Relativa · ajuste manual</option></select></label>
+<div class="row"><label>E del origen (m)<input id="originE" type="number" step="any" value="0"></label><label>N del origen (m)<input id="originN" type="number" step="any" value="0"></label></div>
+<div class="row"><label>Giro del eje X (°)<input id="originAngle" type="number" step="any" value="0"></label><label>Cota Z del origen (m)<input id="originZ" type="number" step="any" value="0"></label></div>
+<div class="row"><button id="pickOrigin">Situar origen en planta</button><button id="fitOrtho">Encuadrar ortofoto</button></div>
+<details><summary>Ajuste relativo de imagen</summary><div class="row"><label>X esquina (m)<input id="orthoX" type="number" step="any" value="0"></label><label>Y esquina (m)<input id="orthoY" type="number" step="any" value="0"></label></div>
+<div class="row"><label>Metros por píxel<input id="orthoScale" type="number" min=".000001" step="any" value=".02"></label><label>Giro imagen (°)<input id="orthoAngle" type="number" step="any" value="0"></label></div></details>
+<label>Opacidad <input id="orthoOpacity" type="range" min="0" max="1" step=".05" value=".8"></label><p id="orthoStatus" aria-live="polite"></p></div></details>
 <details><summary>Nube de puntos</summary><div class="panelbody">
 <button id="openCloud">Abrir nube XYZ / RGB</button> <button id="cloudDemo">Ejemplo de nube</button><input id="cloudFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv" hidden>
+<label>Referencia de nube<select id="cloudRef"><option value="relative">Relativa · local XYZ</option><option value="absolute">Absoluta · misma proyección de la ortofoto</option></select></label>
+<details><summary>Ajuste de nube</summary><div class="row"><label>Desplazamiento X (m)<input id="cloudX" type="number" step="any" value="0"></label><label>Desplazamiento Y (m)<input id="cloudY" type="number" step="any" value="0"></label></div>
+<div class="row"><label>Desplazamiento Z (m)<input id="cloudZ" type="number" step="any" value="0"></label><label>Giro nube (°)<input id="cloudAngle" type="number" step="any" value="0"></label></div></details><button id="applyCloud">Aplicar referencia</button>
 <label>Representación<select id="cloudMode"><option value="off">Solo el modelo</option><option value="points">Nube de puntos</option><option value="planes">Planos simplificados</option></select></label>
 <div class="row"><label>Tolerancia (m)<input id="planeTolerance" type="number" value=".03" min=".001" step=".001"></label><label>Celda de color (m)<input id="planeCell" type="number" value=".20" min=".01" step=".01"></label></div>
 <button id="reduceCloud">Reducir a planos</button><p id="cloudStatus" aria-live="polite"></p></div></details>
@@ -73,3 +85,4 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <div id="controlHelp" role="tooltip" hidden></div>
 <script type="module" src="./visor.mjs"></script>
 </html>
+
