@@ -52,6 +52,7 @@ const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
+let reversed=false, face='front';
 let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
@@ -122,6 +123,8 @@ function draw(){
   const {width:w,height:h}=canvas.getBoundingClientRect(), dpr=devicePixelRatio;
   canvas.width=w*dpr; canvas.height=h*dpr; ctx.scale(dpr,dpr);
   views.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
+  $('orientationName').textContent=view==='plan'?(face==='bottom'?'Vista inferior':'Vista superior'):
+    view==='elev'?({front:'Alzado frontal',back:'Alzado posterior',right:'Alzado derecho',left:'Alzado izquierdo'}[face]||'Alzado frontal'):names[view];
   $('mouseLook').setAttribute('aria-pressed',String(mouseLook));
   unproject=null; stationMarks=[];
   if(!model||!eye().every(Number.isFinite))return;
@@ -136,7 +139,10 @@ function draw(){
     project=q=>{const [x,y,z]=camera(q);return z>=.009999?[w/2+focal*x/z,h/2-focal*y/z]:null;};
   }else{
     const r=[Math.cos(az),Math.sin(az),0], up=[-Math.sin(az)*Math.sin(elev),Math.cos(az)*Math.sin(elev),Math.cos(elev)];
-    const axes=view==='plan'?q=>[q[0],q[1]]:view==='elev'?q=>[q[0],q[2]]:q=>[dot(q,r),dot(q,up)];
+    const horizontal=face==='right'||face==='left'?1:0;
+    const sign=face==='back'||face==='left'?-1:1;
+    const axes=view==='plan'?q=>[q[0],face==='bottom'?-q[1]:q[1]]:
+      view==='elev'?q=>[sign*q[horizontal],q[2]]:q=>[dot(q,r),dot(q,up)];
     depth=q=>dot(q,cross(r,up));
     const bounds=[Infinity,Infinity,-Infinity,-Infinity];
     for(const q of [p,...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
@@ -199,9 +205,35 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar Z. Proyección X–Z del modelo completo.',axon:'Arrastra para girar.',eye:mouseLook?'Mueve el ratón sobre el visor. Pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
-views.forEach(b=>b.onclick=()=>{view=b.dataset.view;mouseLook=false;lastPointer=null;draw();});
+views.forEach(b=>b.onclick=()=>{view=b.dataset.view;face=view==='plan'?'top':'front';mouseLook=false;lastPointer=null;draw();});
+function cubeSelect(side){
+  const selected=reversed?{top:'bottom',front:'back',right:'left',corner:'corner'}[side]:side;
+  mouseLook=false; lastPointer=null; drag=null;
+  face=selected;
+  if(side==='corner'){view='axon';az=reversed?Math.PI-.7:-.7;elev=reversed?-.55:.55;}
+  else view=side==='top'?'plan':'elev';
+  draw();
+}
+document.querySelectorAll('[data-face]').forEach(item=>{
+  item.onclick=()=>cubeSelect(item.dataset.face);
+  item.onkeydown=e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();cubeSelect(item.dataset.face);}
+  };
+});
+$('flipCube').onclick=()=>{
+  reversed=!reversed;
+  $('flipCube').setAttribute('aria-pressed',String(reversed));
+  for(const [id,side,on,off,labelOn,labelOff] of [
+    ['cubeTop','top','INFERIOR','SUPERIOR','Vista inferior','Vista superior'],
+    ['cubeFront','front','DORSO','FRENTE','Alzado posterior','Alzado frontal'],
+    ['cubeRight','right','IZQUIERDA','DERECHA','Alzado lateral izquierdo','Alzado lateral derecho']
+  ]){
+    $(id).textContent=reversed?on:off;
+    document.querySelector('[data-face="'+side+'"]').setAttribute('aria-label',reversed?labelOn:labelOff);
+  }
+};
 $('mouseLook').onclick=()=>{
   view='eye';mouseLook=!mouseLook;lastPointer=null;drag=null;draw();
 };
@@ -226,7 +258,10 @@ $('export').onclick=()=>{
 };
 canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
-  if(!mouseLook&&(view==='axon'||view==='eye')){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
+  if(view==='eye' && e.button===0){
+    mouseLook=!mouseLook;lastPointer=null;drag=null;draw();return;
+  }
+  if(view==='axon'){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
   if(unproject && (view==='plan'||view==='elev')){
     const px=e.clientX-rect.left, py=e.clientY-rect.top;
     const [x,y]=unproject(px,py);
@@ -236,7 +271,7 @@ canvas.onpointerdown=e=>{
         return distance<best.distance?{index:m.index,distance}:best;
       },{distance:13});
       if(nearest.index!==undefined){selectStation(String(nearest.index));return;}
-      $('station').value='';$('x').value=x.toFixed(4);$('y').value=y.toFixed(4);
+      $('station').value='';$('x').value=x.toFixed(4);$('y').value=(face==='bottom'?-y:y).toFixed(4);
     }else {$('level').value='';$('z').value=y.toFixed(4);}
     changes();
   }
