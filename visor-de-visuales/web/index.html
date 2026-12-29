@@ -41,6 +41,11 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <label>Referencia vertical<select id="level"><option value="">Cota Z absoluta</option></select></label>
 <div class="row"><label>Cota base (m)<input id="base" type="number" step="any" value="0"></label><label>Entre plantas (m)<input id="rise" type="number" min=".01" step="any" value="3"></label></div>
 <div class="row"><label><span id="zlabel">Cota Z (m)</span><input id="z" type="number" step="any"></label><label>Paso de muestreo (m)<input id="step" type="number" min=".001" step="any" value=".05"></label></div></div></details>
+<details><summary>Nube de puntos</summary><div class="panelbody">
+<button id="openCloud">Abrir nube XYZ / RGB</button> <button id="cloudDemo">Ejemplo de nube</button><input id="cloudFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv" hidden>
+<label>Representación<select id="cloudMode"><option value="off">Solo el modelo</option><option value="points">Nube de puntos</option><option value="planes">Planos simplificados</option></select></label>
+<div class="row"><label>Tolerancia (m)<input id="planeTolerance" type="number" value=".03" min=".001" step=".001"></label><label>Celda de color (m)<input id="planeCell" type="number" value=".20" min=".01" step=".01"></label></div>
+<button id="reduceCloud">Reducir a planos</button><p id="cloudStatus" aria-live="polite"></p></div></details>
 <details id="savedPanel" open><summary>Vistas guardadas <span id="savedCount"></span></summary><div class="panelbody">
 <div class="save-row"><input id="savedName" aria-label="Nombre de la vista" placeholder="Nombre opcional"><button id="saveView">Guardar vista</button></div>
 <p class="saved-empty" id="savedEmpty">Elige un punto o una posición libre y guarda la vista.</p>
