@@ -60,7 +60,10 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <label><input id="showLower" style="width:auto" type="checkbox" checked> Mostrar exterior y planta baja · Avenida del Mar</label><p id="lowerCount"></p></div>
 <div><button id="openScans">Añadir tomas</button><input id="scanFilesInput" type="file" accept=".pts,.xyz,.xyzrgb,.txt,.csv" multiple hidden><ul id="scanLayers" class="saved-list" aria-label="Capas de tomas"></ul></div>
 <label>Capa para el ajuste<select id="cloudActive"><option value="upper">Planta 2 y terraza</option><option value="lower">Exterior y planta baja · Avenida del Mar</option></select></label>
-<label>Puntos a conservar por toma PTS<select id="cloudCapacity"><option value="all" selected>Toma completa · sin muestreo</option><option value="200000">Muestra de hasta 200.000</option><option value="500000">Muestra de hasta 500.000</option><option value="1000000">Muestra de hasta 1.000.000</option><option value="2000000">Muestra de hasta 2.000.000</option><option value="4000000">Muestra de hasta 4.000.000</option></select></label>
+<label>Muestra para la vista general PTS<select id="cloudCapacity"><option value="50000">Hasta 50.000 puntos</option><option value="100000" selected>Hasta 100.000 puntos</option><option value="200000">Hasta 200.000 puntos</option></select></label>
+<div id="ptsDetail" hidden><label>Bloque de la toma activa<input id="ptsBlock" type="number" min="1" value="1" step="1"></label>
+<div class="row"><button id="ptsPrev" aria-label="Bloque anterior">‹</button><button id="ptsLoad">Ver bloque completo</button><button id="ptsNext" aria-label="Bloque siguiente">›</button></div>
+<button id="ptsOverview">Volver a vista general</button><p id="ptsStatus" aria-live="polite"></p></div>
 <p id="cloudBudget">0 puntos conservados entre todas las capas.</p><label>Densidad en pantalla<select id="cloudDensity"><option value="45000">45.000 · fluido</option><option value="150000" selected>150.000 · detalle</option><option value="500000">500.000 · alta densidad</option><option value="all">Todos los puntos conservados</option></select></label>
 <button id="cloudDemo">Probar dos capas</button>
 <label>Referencia de nube<select id="cloudRef"><option value="relative">Relativa · local XYZ</option><option value="absolute">Absoluta · misma proyección de la ortofoto</option></select></label>
