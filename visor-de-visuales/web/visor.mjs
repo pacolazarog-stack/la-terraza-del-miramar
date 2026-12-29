@@ -11,14 +11,40 @@ function shape(h) {
   if (!(norm(u)>0 && norm(v)>0) || Math.abs(dot(unit(u),unit(v)))>1e-6) throw Error('Hueco inválido: '+h.id);
   return {a,u,v,corners:[a,add(a,u),add(add(a,u),v),add(a,v)]};
 }
-function blocked(eye,direction,length,faces) {
+function firstHit(eye,direction,length,faces){
+  let nearest=Infinity;
   for (const [a,ab,ac] of faces) {
     const p=cross(direction,ac), det=dot(p,ab);
     if(Math.abs(det)<=1e-10) continue;
     const t=sub(eye,a), u=dot(p,t)/det, q=cross(t,ab), v=dot(direction,q)/det, d=dot(ac,q)/det;
-    if(u>=-1e-10 && v>=-1e-10 && u+v<=1+1e-10 && d>1e-7 && d<=length+1e-7) return true;
+    if(u>=-1e-10 && v>=-1e-10 && u+v<=1+1e-10 && d>1e-7 && d<=length+1e-7) nearest=Math.min(nearest,d);
   }
-  return false;
+  return nearest;
+}
+export function sphericalSweep(eye,triangles,radius,step){
+  if(!(radius>=.1&&radius<=500&&step>=2&&step<=45))throw Error('Indica un radio de 0,1 a 500 m y un paso angular de 2° a 45°.');
+  const faces=triangles.map(([a,b,c])=>[a,sub(b,a),sub(c,a)]);
+  const azimuths=Math.ceil(360/step), elevations=Math.ceil(180/step);
+  if((azimuths*(elevations-1)+2)*Math.max(1,faces.length)>3500000)throw Error('Aumenta el paso angular para reducir el número de intersecciones.');
+  const rays=[];
+  for(let i=0;i<=elevations;i++){
+    const elevation=-90+180*i/elevations, pitch=elevation*Math.PI/180;
+    const samples=i===0||i===elevations?1:azimuths;
+    for(let j=0;j<samples;j++){
+      const azimuth=360*j/azimuths, yaw=azimuth*Math.PI/180;
+      const direction=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
+      const hit=firstHit(eye,direction,radius,faces), blocked=Number.isFinite(hit);
+      const distance=blocked?Math.min(hit,radius):radius;
+      rays.push({azimut_deg:azimuth,elevacion_deg:elevation,impacto:blocked,distancia_m:distance,extremo:add(eye,mul(direction,distance))});
+    }
+  }
+  const plan=[];
+  for(let j=0;j<azimuths;j++){
+    const azimuth=360*j/azimuths,yaw=azimuth*Math.PI/180,direction=[Math.cos(yaw),Math.sin(yaw),0];
+    const hit=firstHit(eye,direction,radius,faces), blocked=Number.isFinite(hit);
+    plan.push({impacto:blocked,extremo:add(eye,mul(direction,blocked?Math.min(hit,radius):radius))});
+  }
+  return {rays,plan};
 }
 export function measure(model,index,eye,step) {
   if(!(step>=.001)) throw Error('Introduce un paso de al menos 0,001 m.');
@@ -35,7 +61,7 @@ export function measure(model,index,eye,step) {
         const point=add(add(a,mul(u,(i+.5)/nx)),mul(v,(j+.5)/nz));
         const ray=sub(point,eye), length=norm(ray);
         if(length<1e-7) throw Error('El ojo coincide con una muestra del hueco.');
-        const visible=!blocked(eye,mul(ray,1/length),length,faces);
+        const visible=!Number.isFinite(firstHit(eye,mul(ray,1/length),length,faces));
         if(visible) free.push(point);
         row.push(visible?'1':'0');
       }
@@ -187,7 +213,7 @@ const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspect
 let face='front', cubeOrientation='';
 let cloud=[], simplified=[], cloudBounds=[], cloudAlone=false;
 let zoom=1, showGrid=true, pan=[0,0], saved=[], storageKey='', selectedSaved=null;
-let model, results, view='plan', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
+let model, results, panorama, view='plan', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
 const floor=()=>$('level').value===''?0:value('base')+Number($('level').value)*value('rise');
@@ -206,7 +232,7 @@ function stationName(point,index){return point.id || 'Punto '+(index+1);}
 
 function changes(){
   hoverPoint=null;hideHelp();
-  results=null; $('export').disabled=true; $('summary').textContent='';
+  results=null; panorama=null; $('export').disabled=true; $('summary').textContent='';
   $('zlabel').textContent=$('level').value===''?'Cota Z (m)':'Altura sobre la planta (m)';
   draw();
 }
@@ -258,12 +284,21 @@ function selectStation(index){
 }
 function run(){
   try{
-    if(!model?.huecos.length || !eye().every(Number.isFinite)) throw Error('Carga un modelo de huecos e indica la posición XYZ del ojo.');
-    results=measure(model,scene(),eye(),value('step'));
-    const format=new Intl.NumberFormat('es',{maximumFractionDigits:2});
-    $('summary').replaceChildren(...results.map(m=>{
-      const line=document.createElement('p');line.textContent=m.hueco+' · '+format.format(m.porcentaje_visible)+' % · '+format.format(m.area_visible_m2)+' m²'; return line;
-    }));
+    if(!model || !eye().every(Number.isFinite)) throw Error('Carga un modelo e indica la posición XYZ del ojo.');
+    if($('beam').value==='sphere'){
+      panorama=sphericalSweep(eye(),model.escenarios[scene()].triangulos_opacos,value('radius'),value('angleStep'));
+      results=null;
+      const impacts=panorama.rays.filter(ray=>ray.impacto).length;
+      $('summary').textContent=panorama.rays.length.toLocaleString('es')+' rayos · '+impacts.toLocaleString('es')+' con impacto · radio '+value('radius')+' m. En planta se muestra el barrido horizontal.';
+    }else{
+      if(!model.huecos.length)throw Error('Carga un modelo de huecos para el haz dirigido.');
+      panorama=null;
+      results=measure(model,scene(),eye(),value('step'));
+      const format=new Intl.NumberFormat('es',{maximumFractionDigits:2});
+      $('summary').replaceChildren(...results.map(m=>{
+        const line=document.createElement('p');line.textContent=m.hueco+' · '+format.format(m.porcentaje_visible)+' % · '+format.format(m.area_visible_m2)+' m²'; return line;
+      }));
+    }
     $('export').disabled=false;draw();
   } catch(e){$('summary').textContent=e.message;}
 }
@@ -318,7 +353,7 @@ function draw(){
   unproject=null; stationMarks=[], hoverPoint=null;
   if(!model||!eye().every(Number.isFinite))return;
   const cloudMode=$('cloudMode').value;
-  const p=eye(), tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
+  const p=eye(), panoramic=$('beam').value==='sphere', tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
   let project, depth, camera;
   if(view==='eye'){
     const yaw=(value('yaw')||0)*Math.PI/180, pitch=(value('pitch')||0)*Math.PI/180;
@@ -335,7 +370,7 @@ function draw(){
       view==='elev'?q=>[sign*q[horizontal],q[2]]:q=>[dot(q,r),dot(q,up)];
     depth=q=>dot(q,sight);
     const bounds=[Infinity,Infinity,-Infinity,-Infinity];
-    for(const q of [p,...(cloudMode==='off'?[]:cloudBounds),...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
+    for(const q of [p,...(panorama?panorama.plan.map(r=>r.extremo):[]),...(panorama&&view!=='plan'?[[p[0],p[1],p[2]+value('radius')],[p[0],p[1],p[2]-value('radius')]]:[]),...(cloudMode==='off'?[]:cloudBounds),...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
       const [x,y]=axes(q);
       bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
       bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
@@ -390,14 +425,14 @@ function draw(){
   }
   for(const t of ordered)line([...t,t[0]],'#8da4b4','#b4c3ceaa');
   for(const [i,{corners}] of holes.entries()){
-    if(view==='plan'){
+    if(!panoramic&&view==='plan'){
       const ends=corners.map(v=>project(v));
       const [x,y]=project(p);
       const gradient=ctx.createRadialGradient(x,y,0,x,y,Math.max(1,...ends.map(v=>Math.hypot(v[0]-x,v[1]-y))));
       gradient.addColorStop(0,'#e28a373b');gradient.addColorStop(1,'#e28a370b');
       line([p,corners[0],corners[1]],'transparent',gradient);
     }
-    if(!camera)for(const q of corners)line([p,q],'#cb783e',null,[5,4]);
+    if(!camera&&!panoramic)for(const q of corners)line([p,q],'#cb783e',null,[5,4]);
     const free=results?.[i].free??[], stride=Math.max(1,Math.ceil(free.length/100));
     for(let j=0;j<free.length;j+=stride){
       if(!camera)line([p,free[j]],'#0b876641');
@@ -417,6 +452,18 @@ function draw(){
       }
     }
   }
+  if(panorama && !camera){
+    const fan=view==='plan'?panorama.plan:panorama.rays;
+    const stride=view==='plan'?1:Math.max(1,Math.ceil(fan.length/700));
+    for(let i=0;i<fan.length;i+=stride){
+      const ray=fan[i];
+      line([p,ray.extremo],ray.impacto?'#cc713797':'#14886655');
+      if(ray.impacto){
+        const q=project(ray.extremo);
+        if(q){ctx.fillStyle='#bd6134';ctx.fillRect(q[0]-1,q[1]-1,2,2);}
+      }
+    }
+  }
   if(view==='plan'){
     const selected=$('station').value;
     for(const [index,point] of (model.observadores||[]).entries()){
@@ -433,7 +480,7 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#d97129';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:panorama?'Barrido horizontal a la altura del ojo. Acerca el cursor a un punto para ver sus coordenadas.':'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{hoverPoint=null;hideHelp();view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
 const cubeSvg=$('navigationCube');
@@ -561,7 +608,7 @@ canvas.onpointerleave=()=>{
   lastPointer=null;
   if(view==='plan'){hoverPoint=null;canvas.style.cursor='';hideHelp();draw();}
 };
-for(const id of ['scene','level','z','base','rise','step']) $(id).oninput=changes;
+for(const id of ['scene','level','z','base','rise','step','radius','angleStep']) $(id).oninput=changes;
 for(const id of ['x','y']) $(id).oninput=()=>{$('station').value='';changes();};
 for(const id of ['yaw','pitch']) $(id).oninput=draw;
 $('station').onchange=()=>selectStation($('station').value);
@@ -615,7 +662,7 @@ function saveView(){
   let name=supplied||baseName, suffix=2;
   while(saved.some(item=>item.name===name))name=(supplied||baseName)+' · '+suffix++;
   const fields={};
-  for(const id of ['scene','target','station','x','y','z','yaw','pitch','level','rise','base','step'])fields[id]=$(id).value;
+  for(const id of ['scene','target','station','x','y','z','yaw','pitch','level','rise','base','step','beam','radius','angleStep'])fields[id]=$(id).value;
   saved.push({name,fields,view,face,az,elev,orbitBasis,zoom,pan:[...pan]});
   selectedSaved=saved.length-1;
   const persisted=persistSaved();
@@ -687,6 +734,7 @@ $('reduceCloud').onclick=()=>{
   }catch(err){$('cloudStatus').textContent=err.message;}
 };
 $('run').onclick=run;
+$('beam').onchange=()=>{changes();run();};
 function zoomBy(factor,anchor){
   const next=Math.max(.35,Math.min(8,zoom*factor));
   if(anchor && view!=='eye'){
@@ -713,7 +761,9 @@ $('open').onclick=()=>$('file').click();
 $('file').onchange=async e=>{try{const f=e.target.files[0];if(f)load(JSON.parse(await f.text()),f.name);}catch(err){$('summary').textContent=err.message;}finally{e.target.value='';}};
 $('demo').onclick=async ()=>{try{const res=await fetch('./ejemplo.json');if(!res.ok)throw Error('No se pudo cargar el ejemplo.');load(await res.json(),'Modelo de prueba');}catch(e){$('summary').textContent=e.message;}};
 $('export').onclick=()=>{
-  const data={modelo:$('model').textContent, escenario:model.escenarios[scene()].id, punto_matriz:$('station').selectedOptions[0]?.value ? $('station').selectedOptions[0].textContent : null, ojo:eye(), paso_m:value('step'), medidas:results.map(({free,...m})=>m)};
+  const data={modelo:$('model').textContent, escenario:model.escenarios[scene()].id, punto_matriz:$('station').selectedOptions[0]?.value ? $('station').selectedOptions[0].textContent : null, ojo:eye(),
+    ...(panorama?{tipo:'panoramico',radio_m:value('radius'),paso_angular_max_deg:value('angleStep'),rayos:panorama.rays}:
+      {tipo:'dirigido',paso_m:value('step'),medidas:results.map(({free,...m})=>m)})};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})), a=document.createElement('a');
   a.href=url;a.download='miramar-visibilidad.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
