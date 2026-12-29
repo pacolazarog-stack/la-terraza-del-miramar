@@ -307,6 +307,10 @@ function coneRays(rays){
 function reportCone(){
   if(!panorama)return;
   const visible=coneRays(panorama.rays), impacts=visible.filter(ray=>ray.impacto).length;
+  if(model.escenarios[scene()].solo_referencia){
+    $('summary').textContent=visible.length.toLocaleString('es')+' direcciones dentro del cono. Referencia geométrica sin comprobación de obstáculos.';
+    return;
+  }
   $('summary').textContent=visible.length.toLocaleString('es')+' rayos dentro del cono · '+impacts.toLocaleString('es')+
     ' con impacto · apertura '+Math.round(optics()*360/Math.PI)+'°.';
 }
@@ -386,7 +390,7 @@ function changes(){
 }
 function load(data,name){
   const point=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
-  if(!data.huecos?.length || !data.escenarios?.length ||
+  if(!Array.isArray(data.huecos) || (!data.huecos.length && !data.observadores?.length) || !data.escenarios?.length ||
       !data.huecos.every(h=>point(h.base_izquierda)&&point(h.base_derecha)&&
         (h.tercer_vertice?point(h.tercer_vertice):Number.isFinite(h.altura)&&h.altura>0)) ||
       !data.escenarios.every(s=>Array.isArray(s.triangulos_opacos)&&s.triangulos_opacos.every(t=>t.length===3&&t.every(point)))) throw Error('El modelo debe contener huecos y escenarios con coordenadas XYZ válidas.');
@@ -500,7 +504,7 @@ function draw(){
   unproject=null; stationMarks=[], hoverPoint=null, coneEdges=[], hoveredEdge=null, coneDrag=false;
   if(!model||!eye().every(Number.isFinite))return;
   const cloudMode=$('cloudMode').value;
-  const p=eye(), panoramic=$('beam').value==='sphere', tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
+  const p=eye(), panoramic=$('beam').value==='sphere', currentScene=model.escenarios[scene()], tri=currentScene.triangulos_opacos, holes=model.huecos.map(shape);
   let project, depth, camera;
   if(view==='eye'){
     const {forward:f,right:r,up}=gaze();
@@ -605,7 +609,7 @@ function draw(){
     const stride=view==='plan'?1:Math.max(1,Math.ceil(fan.length/700));
     for(let i=0;i<fan.length;i+=stride){
       const ray=fan[i];
-      line([p,ray.extremo],ray.impacto?'#cc713797':'#14886655');
+      line([p,ray.extremo],currentScene.solo_referencia?'#3265aa65':ray.impacto?'#cc713797':'#14886655');
       if(ray.impacto){
         const q=project(ray.extremo);
         if(q){ctx.fillStyle='#bd6134';ctx.fillRect(q[0]-1,q[1]-1,2,2);}
@@ -667,8 +671,9 @@ function draw(){
         ctx.beginPath();ctx.arc(x,y,11,0,2*Math.PI);
         ctx.strokeStyle='#7233a0';ctx.lineWidth=2;ctx.stroke();ctx.lineWidth=1;
       }
-      ctx.beginPath();ctx.arc(x,y,9,0,2*Math.PI);ctx.fillStyle='#ad54c82f';ctx.fill();
-      ctx.beginPath();ctx.arc(x,y,snap?6:5,0,2*Math.PI);
+      const dense=model.observadores.length>200;
+      if(!dense||snap){ctx.beginPath();ctx.arc(x,y,9,0,2*Math.PI);ctx.fillStyle='#ad54c82f';ctx.fill();}
+      ctx.beginPath();ctx.arc(x,y,snap?6:dense?2.3:5,0,2*Math.PI);
       ctx.fillStyle=String(index)===selected||snap?'#7233a0':'#a276c5';ctx.fill();
       ctx.strokeStyle='#fff';ctx.stroke();
     }
@@ -1200,7 +1205,7 @@ $('demo').onclick=()=>load({
 },'Matriz de prueba · 9 puntos');
 $('export').onclick=()=>{
   const data={modelo:$('model').textContent, escenario:model.escenarios[scene()].id, punto_matriz:$('station').selectedOptions[0]?.value ? $('station').selectedOptions[0].textContent : null, ojo:eye(),
-    ...(panorama?{tipo:'cono_orientable',radio_m:value('radius'),paso_angular_max_deg:value('angleStep'),apertura_deg:optics()*360/Math.PI,giro_horizontal_deg:value('yaw'),giro_vertical_deg:value('pitch'),rayos:coneRays(panorama.rays)}:
+    ...(panorama?{tipo:'cono_orientable',radio_m:value('radius'),paso_angular_max_deg:value('angleStep'),apertura_deg:optics()*360/Math.PI,giro_horizontal_deg:value('yaw'),giro_vertical_deg:value('pitch'),solo_referencia:!!model.escenarios[scene()].solo_referencia,rayos:coneRays(panorama.rays).map(ray=>model.escenarios[scene()].solo_referencia?{...ray,impacto:null}:ray)}:
       {tipo:'dirigido',paso_m:value('step'),medidas:results.map(({free,...m})=>m)})};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})), a=document.createElement('a');
   a.href=url;a.download='miramar-visibilidad.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
