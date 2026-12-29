@@ -1,0 +1,106 @@
+MIRAMAR · Trazado tridimensional de visuales
+
+Requisito: Python 3 con NumPy.
+Ejecutar: python visibilidad.py ejemplo.json --paso 0.02 --salida resultado.json
+
+El ejemplo es sintético. No representa el levantamiento del 2.º B.
+El programa acepta los cuatro huecos u otros huecos verticales rectangulares.
+Cada hueco se define por sus dos esquinas inferiores y su altura.
+Cada observador se define por la coordenada tridimensional de sus ojos.
+Cada escenario contiene los triángulos opacos de la escena, incluidas las
+paredes interiores, pretiles, jambas, pantallas y puertas que procedan.
+En la malla de fachada se debe dejar el hueco abierto. Todos los datos
+deben expresarse en metros en un mismo sistema de coordenadas.
+
+Para cada observador devuelve un mapa del hueco, alturas límite, altura
+visible acumulada por columna, superficie y porcentaje visible, ancho
+horizontal aparente y alcance medido tras cruzar el hueco. La diferencia
+entre las cotas extremas puede incluir zonas intermedias ocultas. Un rayo
+sin tope modelado se señala aparte y su alcance no se da por medido.
+
+El área es la superficie visible del hueco, no la superficie visible de
+suelo interior. El método muestrea centros de celdas. Repetir con pasos
+menores para valorar la convergencia, en particular cerca de bordes.
+Para comparar la mampara, conservar los observadores y los huecos y
+cambiar solamente los obstáculos de cada escenario. Ejecutar por separado
+cada altura ocular para que el recuento sea comparable.
+
+Vista de pájaro y superficies arbitrariamente orientadas
+El ojo puede estar en cualquier coordenada X, Y, Z, dentro o fuera del
+edificio. La medición es geométrica y utiliza todos los rayos hacia el
+objetivo, sin limitar por orientación ni campo de visión de una cámara.
+Para una superficie inclinada u horizontal, usar base_izquierda como origen,
+base_derecha como extremo de un lado y tercer_vertice como extremo del otro
+lado que nace del mismo origen. Los lados deben ser perpendiculares. En
+superficies no verticales, la longitud de máscara por columna se mide sobre
+el segundo lado, y el ancho angular horizontal se omite. El ángulo sólido
+visible se da en estereorradianes y es comparable entre orientaciones.
+
+Ejecutar: python visibilidad.py ejemplo_aereo.json --paso 0.02 --salida resultado_aereo.json
+
+Usar el mismo sistema horizontal y vertical que el levantamiento. Si se
+aplica un origen local, trasladar por igual ojos, objetivos y obstáculos.
+Una nube sin malla no equivale a superficies opacas continuas. Hay que
+obtener una malla o reconstruir los obstáculos a partir de la nube y
+comprobar huecos, continuidad y zonas no levantadas.
+
+Consulta del sistema de referencia
+Instalar las dependencias opcionales: python -m pip install laspy pyproj
+Solo inspección: python referencia_nube.py nube.las
+Al medir: python visibilidad.py modelo.json --nube nube.las --salida resultado.json
+
+Lee la referencia declarada en LAS/LAZ y los archivos .prj o .wkt
+homónimos. Informa del nombre, código EPSG si se identifica, unidades,
+referencia vertical y procedencia. Sin metadatos, devuelve desconocido.
+Con declaraciones incompatibles, informa del conflicto y detiene el
+cálculo que use esa nube. Un sistema local puede servir si ojos, fachadas
+y obstáculos comparten exactamente sus coordenadas y están en metros.
+La opción --nube inspecciona el archivo. La malla del modelo mantiene su
+propia procedencia y debe cotejarse con la nube. El programa no georreferencia
+ni transforma datos. Para RCP, E57 y otros formatos, solo verifica los
+archivos auxiliares admitidos. Un EPSG horizontal no determina el origen Z.
+
+Ventana para plantas y punto de vista
+Ejecutar: python ventana.py
+Requisitos: Python con Tkinter y NumPy. En Linux puede ser necesario
+instalar Tkinter con el gestor de paquetes de la distribución.
+
+Abrir un modelo JSON. La ventana carga el primer observador del modelo
+como cota absoluta si existe. Para definir plantas, introducir la cota
+de la planta más baja en el sistema del modelo. Escribir un nivel por
+línea con nombre y separación respecto al nivel anterior. El primer
+nivel lleva separación 0. Pulsar Calcular cotas de plantas.
+Elegir la planta, introducir X e Y del modelo y la altura del ojo sobre
+la planta. La cota del ojo es la suma. En modo de cota absoluta, el
+valor introducido se usa directamente como Z, incluida la vista aérea.
+El botón de cálculo mide el observador de la ventana en todos los
+escenarios, sin modificar el JSON de entrada. El resultado completo
+puede guardarse en otro JSON. Los niveles iniciales son de ejemplo.
+
+Visor gráfico
+Añadir Matplotlib: python -m pip install numpy matplotlib
+Abrir: python ventana.py
+
+A la derecha se ve la geometría del escenario seleccionado.
+- Planta: un clic establece X e Y. La altura del ojo se conserva.
+- Sección: es una proyección X–Z. Un clic fija la cota Z absoluta del ojo
+  y conserva X e Y. La línea azul marca la cota de la planta seleccionada.
+- 3D: arrastrar para girar. El marcador naranja señala el ojo. La vista
+  representa su posición dentro del modelo; no es una cámara fotográfica.
+- Tras calcular, los puntos verdes representan celdas visibles del objetivo
+  en el escenario seleccionado. Si el ojo cambia, hay que recalcular.
+
+El visor utiliza la malla de obstáculos del JSON. El RCP todavía requiere
+obtener esa geometría a partir del levantamiento y conservar sus coordenadas.
+Los ejemplos incluidos sirven para probar el visor.
+
+Visualización del haz
+Las líneas discontinuas unen el ojo con las esquinas de cada hueco.
+Los rayos verdes aparecen tras calcular y se dibujan hasta los puntos
+visibles del hueco. Se representan hasta 80 muestras por hueco.
+Sección muestra la proyección X-Z de la escena completa, sin corte.
+Axonometría permite girar la escena con una proyección ortogonal.
+Desde el ojo sitúa la cámara en las coordenadas del observador y apunta
+al centro del hueco elegido. Es un esquema con 90 grados horizontales.
+La perspectiva ordena las caras por profundidad media. La comprobación
+de obstáculos se obtiene del cálculo de rayos, no del esquema.
