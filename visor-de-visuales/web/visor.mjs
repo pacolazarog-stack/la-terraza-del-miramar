@@ -52,7 +52,7 @@ const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
-let reversed=false, face='front';
+let reversed=false, face='front', cubeOrientation='';
 let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
@@ -124,7 +124,7 @@ function draw(){
   canvas.width=w*dpr; canvas.height=h*dpr; ctx.scale(dpr,dpr);
   views.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
   $('orientationName').textContent=view==='plan'?(face==='bottom'?'Vista inferior':'Vista superior'):
-    view==='elev'?({front:'Alzado frontal',back:'Alzado posterior',right:'Alzado derecho',left:'Alzado izquierdo'}[face]||'Alzado frontal'):names[view];
+    view==='elev'?({front:'Alzado frontal',back:'Alzado posterior',right:'Alzado derecho',left:'Alzado izquierdo'}[face]||'Alzado frontal'):(view==='axon'&&cubeOrientation?cubeOrientation:names[view]);
   $('mouseLook').setAttribute('aria-pressed',String(mouseLook));
   unproject=null; stationMarks=[];
   if(!model||!eye().every(Number.isFinite))return;
@@ -207,21 +207,41 @@ function draw(){
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
   $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
-views.forEach(b=>b.onclick=()=>{view=b.dataset.view;face=view==='plan'?'top':'front';mouseLook=false;lastPointer=null;draw();});
+views.forEach(b=>b.onclick=()=>{view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
+const cubeEdges=[[1,-1,0],[1,1,0]];
+const cubeVertices=[[1,-1,1],[-1,-1,1],[1,1,1],[1,-1,-1]];
+function cubeDirection(vector){
+  return reversed?mul(vector,-1):vector;
+}
+function directionLabel(vector){
+  const [x,y,z]=cubeDirection(vector);
+  return [z>0?'superior':z<0?'inferior':'',x>0?'frontal':'posterior',y<0?'derecho':'izquierdo'].filter(Boolean).join(' ');
+}
 function cubeSelect(side){
-  const selected=reversed?{top:'bottom',front:'back',right:'left',corner:'corner'}[side]:side;
-  mouseLook=false; lastPointer=null; drag=null;
-  face=selected;
-  if(side==='corner'){view='axon';az=reversed?Math.PI-.7:-.7;elev=reversed?-.55:.55;}
-  else view=side==='top'?'plan':'elev';
+  face=reversed?{top:'bottom',front:'back',right:'left'}[side]:side;
+  mouseLook=false;lastPointer=null;drag=null;cubeOrientation='';
+  view=side==='top'?'plan':'elev';
   draw();
 }
-document.querySelectorAll('[data-face]').forEach(item=>{
-  item.onclick=()=>cubeSelect(item.dataset.face);
-  item.onkeydown=e=>{
-    if(e.key==='Enter'||e.key===' '){e.preventDefault();cubeSelect(item.dataset.face);}
-  };
-});
+function cubeAngle(vector,kind){
+  const [x,y,z]=cubeDirection(vector);
+  az=Math.atan2(x,-y);
+  elev=Math.atan2(z,Math.hypot(x,y));
+  view='axon';mouseLook=false;lastPointer=null;drag=null;
+  cubeOrientation=kind+' '+directionLabel(vector);
+  draw();
+}
+function bindCube(selector,callback){
+  document.querySelectorAll(selector).forEach(item=>{
+    item.onclick=()=>callback(item);
+    item.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();callback(item);}
+    };
+  });
+}
+bindCube('[data-face]',item=>cubeSelect(item.dataset.face));
+bindCube('[data-edge]',item=>cubeAngle(cubeEdges[item.dataset.edge],'Arista'));
+bindCube('[data-vertex]',item=>cubeAngle(cubeVertices[item.dataset.vertex],'Vértice'));
 $('flipCube').onclick=()=>{
   reversed=!reversed;
   $('flipCube').setAttribute('aria-pressed',String(reversed));
@@ -233,6 +253,11 @@ $('flipCube').onclick=()=>{
     $(id).textContent=reversed?on:off;
     document.querySelector('[data-face="'+side+'"]').setAttribute('aria-label',reversed?labelOn:labelOff);
   }
+  document.querySelectorAll('[data-edge],[data-vertex]').forEach(item=>{
+    const vertex=item.dataset.vertex;
+    const vector=vertex===undefined?cubeEdges[item.dataset.edge]:cubeVertices[vertex];
+    item.setAttribute('aria-label',(vertex===undefined?'Arista ':'Vértice ')+directionLabel(vector));
+  });
 };
 $('mouseLook').onclick=()=>{
   view='eye';mouseLook=!mouseLook;lastPointer=null;drag=null;draw();
@@ -287,7 +312,7 @@ canvas.onpointermove=e=>{
     $('yaw').value=wrap((value('yaw')||0)+dx*.35).toFixed(2);
     $('pitch').value=wrap((value('pitch')||0)+dy*.35).toFixed(2);
   }else{
-    az+=dx*.009;elev=Math.max(-1.5,Math.min(1.5,elev+dy*.009));
+    cubeOrientation='';az+=dx*.009;elev=Math.max(-1.5,Math.min(1.5,elev+dy*.009));
   }
   if(!mouseLook) drag=position;
   draw();
