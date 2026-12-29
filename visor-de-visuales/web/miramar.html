@@ -416,7 +416,7 @@ function adjustDirection(x,y){
 }
 function stationName(point,index){return point.id || 'Punto '+(index+1);}
 
-let coneEdges=[], hoveredEdge=null, coneDrag=false, eyeMark=null, observerDrag=null, frameBounds=null, aimHandle=null, directionDrag=false;
+let hoverPoint=null, coneEdges=[], hoveredEdge=null, coneDrag=false, eyeMark=null, observerDrag=null, frameBounds=null, aimHandle=null, directionDrag=false;
 function changes(){
   hoverPoint=null;hoveredEdge=null;hideHelp();
   results=null; panorama=null; $('export').disabled=true; $('summary').textContent='';
