@@ -199,7 +199,7 @@ function main(){
 const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
-const loadButtons=['demo','open','orthoOpen','openCloud','openLower','openScans','cloudDemo','rcpOpen','rcsOpen'];
+const loadButtons=['demo','open','orthoOpen','openCloud','openLower','openScans','cloudDemo','ptsPrev','ptsLoad','ptsNext','ptsOverview','rcpOpen','rcsOpen'];
 let currentLoad=null;
 function beginLoad(name){
   currentLoad=name;
@@ -275,6 +275,29 @@ async function readLargePTS(file,limit=200000){
   if(carry)take(carry);
   if(!points.length)throw Error('El PTS no contiene puntos.');
   return {points,count};
+}
+const ptsBlockBytes=512*1024;
+async function readPTSBlock(file,index){
+  const start=index*ptsBlockBytes, end=Math.min(start+ptsBlockBytes,file.size);
+  if(start>=file.size||index<0||!Number.isInteger(index))throw Error('Número de bloque fuera de rango.');
+  const bytes=new Uint8Array(await file.slice(Math.max(0,start-1),Math.min(file.size,end+16385)).arrayBuffer());
+  let begin=0;
+  if(start>0){
+    // If the block starts mid-line, the previous block owns that line.
+    begin=bytes[0]===10?1:bytes.indexOf(10,1)+1;
+    if(!begin)throw Error('No se encontró el inicio de una fila PTS.');
+  }
+  const boundary=end-Math.max(0,start-1);
+  let stop=boundary;
+  if(end<file.size && bytes[boundary-1]!==10){
+    const lf=bytes.indexOf(10,boundary);
+    if(lf<0&&end+16385<file.size)throw Error('Una fila PTS excede el tamaño admitido.');
+    stop=lf<0?bytes.length:lf+1;
+  }
+  if(begin>=stop)return [];
+  const text=new TextDecoder().decode(bytes.subarray(begin,stop));
+  // The text reader recognizes an optional count header in the first block.
+  return text.trim()?parsePTS(text):[];
 }
 function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
 const help=$('controlHelp');
@@ -367,6 +390,7 @@ function loadedPoints(){
 }
 function removeCloudScan(key){
   if(key===activeLayer)selectCloudLayer('upper');
+  if(detailedLayer===cloudLayers[key])detailedLayer=null;
   delete cloudLayers[key];delete cloudSettings[key];
   $('cloudActive').querySelector('[value="'+key+'"]')?.remove();
   refreshCloudLayers();
@@ -380,6 +404,7 @@ function selectCloudLayer(key){
   const settings=cloudSettings[key]||{cloudRef:'relative',cloudX:'0',cloudY:'0',cloudZ:'0',cloudAngle:'0',cloudTie:'',tieRef:'local'};
   for(const id of adjustmentIds)$(id).value=settings[id];
   cloudSource=cloudLayers[key];
+  updatePTSDetail();
   $('fitCloudStatus').textContent='';
 }
 
@@ -1073,7 +1098,9 @@ function transformedCloud(raw){
 }
 function placeCloud(){
   if(!cloudSource)return;
-  try{cloudSource.placed=transformedCloud(cloudSource.points);refreshCloudLayers();return true;}
+  try{cloudSource.placed=transformedCloud(cloudSource.points);
+    if(cloudSource.block!=null)cloudSource.overviewPlaced=transformedCloud(cloudSource.overview);
+    refreshCloudLayers();return true;}
   catch(err){$('cloudStatus').textContent=err.message;return false;}
 }
 $('fitCloud').onclick=()=>{
@@ -1121,7 +1148,8 @@ function refreshCloudLayers(){
     remove.onclick=()=>removeCloudScan(key);row.append(label,remove);scanRows.push(row);
   }
   $('scanLayers').replaceChildren(...scanRows);
-  $('cloudBudget').textContent=loadedPoints().toLocaleString('es')+' puntos conservados entre todas las capas.';
+  $('cloudBudget').textContent=loadedPoints().toLocaleString('es')+' puntos en memoria entre las capas cargadas.';
+  updatePTSDetail();
   cloud=visible.length===1?visible[0]:visible.flat();
   simplified=[];
   const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
@@ -1222,8 +1250,7 @@ async function loadCloudSelection(files,fixedKey){
       stageLoad(file.name+' · Preparando lectura');
       const pts=/\.pts$/i.test(file.name);
       if(!pts&&file.size>32*1024*1024)throw Error('Para archivos de más de 32 MB, utiliza PTS.');
-      const choice=$('cloudCapacity').value;
-      const limit=choice==='all'?Infinity:Number(choice);
+      const limit=Number($('cloudCapacity').value);
       let points,count;
       if(pts){
         ({points,count}=await readLargePTS(file,limit));
@@ -1238,7 +1265,8 @@ async function loadCloudSelection(files,fixedKey){
       }
       if(key!==activeLayer)selectCloudLayer(key);
       try{
-        const next={points,name:file.name,count,visible:true,placed:transformedCloud(points)};
+        const next={points,name:file.name,count,visible:true,placed:transformedCloud(points),file:pts?file:null,overview:points,block:null};
+        if(detailedLayer===cloudLayers[key])detailedLayer=null;
         cloudLayers[key]=cloudSource=next;
       }catch(err){
         if(!fixedKey)removeCloudScan(key);
@@ -1259,6 +1287,49 @@ for(const [id,key] of [['cloudFile','upper'],['lowerFile','lower'],['scanFilesIn
     loadCloudSelection(files,key);
   };
 }
+function updatePTSDetail(){
+  const layer=cloudSource;
+  $('ptsDetail').hidden=!layer?.file;
+  if(!layer?.file)return;
+  const total=Math.ceil(layer.file.size/ptsBlockBytes);
+  $('ptsBlock').max=total;
+  $('ptsBlock').value=(layer.block??0)+1;
+  $('ptsStatus').textContent=layer.block===null?
+    'Vista general · '+layer.points.length.toLocaleString('es')+' puntos en memoria · '+total.toLocaleString('es')+' bloques accesibles.':
+    'Bloque '+(layer.block+1).toLocaleString('es')+' de '+total.toLocaleString('es')+' · '+layer.points.length.toLocaleString('es')+' puntos sin muestreo.';
+}
+let detailedLayer=null;
+function restoreOverview(layer){
+  if(!layer||layer.block===null)return;
+  layer.points=layer.overview;layer.block=null;layer.placed=layer.overviewPlaced;
+  if(detailedLayer===layer)detailedLayer=null;
+}
+async function showPTSBlock(index){
+  const layer=cloudSource;
+  if(!layer?.file)return;
+  beginLoad(layer.name);
+  try{
+    stageLoad('Leyendo bloque a resolución completa');await nextPaint();
+    const points=await readPTSBlock(layer.file,index);
+    const placed=transformedCloud(points);
+    if(detailedLayer!==layer){
+      restoreOverview(detailedLayer);
+      layer.overviewPlaced=layer.placed;
+    }
+    const previousMode=$('cloudMode').value;
+    layer.points=points;layer.placed=placed;layer.block=index;detailedLayer=layer;
+    if(activeLayer==='upper')$('showUpper').checked=true;
+    else if(activeLayer==='lower')$('showLower').checked=true;
+    else layer.visible=true;
+    refreshCloudLayers();
+    if(previousMode==='off')draw();
+    finishLoad('Bloque '+(index+1)+' · '+points.length.toLocaleString('es')+' puntos leídos');
+  }catch(err){finishLoad(err.message,true);}
+}
+$('ptsLoad').onclick=()=>showPTSBlock(value('ptsBlock')-1);
+$('ptsPrev').onclick=()=>showPTSBlock(Math.max(0,(cloudSource?.block??1)-1));
+$('ptsNext').onclick=()=>{if(cloudSource?.file)showPTSBlock(Math.min(Math.ceil(cloudSource.file.size/ptsBlockBytes)-1,(cloudSource.block??-1)+1));};
+$('ptsOverview').onclick=()=>{restoreOverview(cloudSource);refreshCloudLayers();};
 $('cloudMode').onchange=()=>{
   if($('cloudMode').value==='planes'&&!simplified.length){
     $('cloudMode').value=cloud.length?'points':'off';
