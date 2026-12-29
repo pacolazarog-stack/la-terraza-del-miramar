@@ -15,7 +15,7 @@
 <label id="zlabel">Cota Z (m)</label><input id="z" aria-labelledby="zlabel" type="number" step="any">
 <label>Paso de muestreo (m)<input id="step" type="number" min=".001" step="any" value=".05"></label>
 <div class="row"><button class="primary" id="run">Calcular</button><button id="export" disabled>Exportar JSON</button></div><div id="summary" aria-live="polite"></div></aside>
-<section><nav aria-label="Vista"><button data-view="plan">Planta</button><button data-view="elev">Alzado</button><button data-view="axon">Axonometría</button><button data-view="eye">Desde el ojo</button></nav>
+<section><nav aria-label="Vista"><button data-view="plan">Planta</button><button data-view="elev">Alzado</button><button data-view="axon">Axonometría</button><button data-view="eye">Desde el ojo</button><button id="mouseLook" aria-pressed="false">Orientar con el ratón</button></nav>
 <canvas aria-label="Representación de huecos, obstáculos y visuales"></canvas>
 <div class="legend"><span>Gris · obstáculos</span><span>Azul · huecos</span><span>Violeta · puntos de la matriz</span><span>Verde · rayos libres</span><span>Discontinuo · límite del haz</span></div><p id="message" aria-live="polite"></p></section></main>
 <script>
@@ -73,7 +73,7 @@ const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
-let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[];
+let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
 const floor=()=>$('level').value===''?0:value('base')+Number($('level').value)*value('rise');
@@ -143,6 +143,7 @@ function draw(){
   const {width:w,height:h}=canvas.getBoundingClientRect(), dpr=devicePixelRatio;
   canvas.width=w*dpr; canvas.height=h*dpr; ctx.scale(dpr,dpr);
   views.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
+  $('mouseLook').setAttribute('aria-pressed',String(mouseLook));
   unproject=null; stationMarks=[];
   if(!model||!eye().every(Number.isFinite))return;
   const p=eye(), tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
@@ -219,9 +220,16 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar Z. Proyección X–Z del modelo completo.',axon:'Arrastra para girar.',eye:'Arrastra para girar en horizontal y vertical. Usa Mirar al hueco para reorientar la cámara.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar Z. Proyección X–Z del modelo completo.',axon:'Arrastra para girar.',eye:mouseLook?'Mueve el ratón sobre el visor. Pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
-views.forEach(b=>b.onclick=()=>{view=b.dataset.view;draw();});
+views.forEach(b=>b.onclick=()=>{view=b.dataset.view;mouseLook=false;lastPointer=null;draw();});
+$('mouseLook').onclick=()=>{
+  view='eye';mouseLook=!mouseLook;lastPointer=null;drag=null;draw();
+};
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && mouseLook){mouseLook=false;lastPointer=null;draw();}
+});
+canvas.onpointerleave=()=>{lastPointer=null;};
 for(const id of ['scene','level','z','base','rise','step']) $(id).oninput=changes;
 for(const id of ['x','y']) $(id).oninput=()=>{$('station').value='';changes();};
 for(const id of ['yaw','pitch']) $(id).oninput=draw;
@@ -478,7 +486,7 @@ $('export').onclick=()=>{
 };
 canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
-  if(view==='axon'||view==='eye'){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
+  if(!mouseLook&&(view==='axon'||view==='eye')){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
   if(unproject && (view==='plan'||view==='elev')){
     const px=e.clientX-rect.left, py=e.clientY-rect.top;
     const [x,y]=unproject(px,py);
@@ -494,8 +502,11 @@ canvas.onpointerdown=e=>{
   }
 };
 canvas.onpointermove=e=>{
-  if(!drag) return;
-  const dx=e.clientX-drag[0], dy=e.clientY-drag[1];
+  const previous=mouseLook ? lastPointer : drag;
+  const position=[e.clientX,e.clientY];
+  if(mouseLook) lastPointer=position;
+  if(!previous) return;
+  const dx=position[0]-previous[0], dy=position[1]-previous[1];
   if(view==='eye'){
     const wrap=n=>((n%360)+360)%360;
     $('yaw').value=wrap((value('yaw')||0)+dx*.35).toFixed(2);
@@ -503,7 +514,8 @@ canvas.onpointermove=e=>{
   }else{
     az+=dx*.009;elev=Math.max(-1.5,Math.min(1.5,elev+dy*.009));
   }
-  drag=[e.clientX,e.clientY];draw();
+  if(!mouseLook) drag=position;
+  draw();
 };
 canvas.onlostpointercapture=()=>{drag=null;};
 new ResizeObserver(draw).observe(canvas);
