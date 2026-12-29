@@ -54,7 +54,14 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <div class="row"><label>Metros por píxel<input id="orthoScale" type="number" min=".000001" step="any" value=".02"></label><label>Giro imagen (°)<input id="orthoAngle" type="number" step="any" value="0"></label></div></details>
 <label>Opacidad <input id="orthoOpacity" type="range" min="0" max="1" step=".05" value=".8"></label><p id="orthoStatus" aria-live="polite"></p></div></details>
 <details><summary>Nube de puntos</summary><div class="panelbody">
-<button id="openCloud">Abrir nube XYZ / PTS</button> <button id="cloudDemo">Ejemplo de nube</button><input id="cloudFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv,.pts" hidden>
+<div><button id="openCloud">Cargar planta 2 y terraza</button><input id="cloudFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv,.pts" hidden>
+<label><input id="showUpper" style="width:auto" type="checkbox" checked> Mostrar planta 2 y terraza</label><p id="upperCount"></p></div>
+<div><button id="openLower">Cargar exterior y planta baja</button><input id="lowerFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv,.pts" hidden>
+<label><input id="showLower" style="width:auto" type="checkbox" checked> Mostrar exterior y planta baja · Avenida del Mar</label><p id="lowerCount"></p></div>
+<label>Capa para el ajuste<select id="cloudActive"><option value="upper">Planta 2 y terraza</option><option value="lower">Exterior y planta baja · Avenida del Mar</option></select></label>
+<label>Puntos a conservar por capa<select id="cloudCapacity"><option value="200000">200.000 · ligero</option><option value="500000" selected>500.000 · equilibrado</option><option value="1000000">1.000.000 · alto</option><option value="2000000">2.000.000 · máximo</option></select></label>
+<label>Densidad en pantalla<select id="cloudDensity"><option value="45000">45.000 · fluido</option><option value="150000" selected>150.000 · detalle</option><option value="500000">500.000 · alta densidad</option><option value="all">Todos los puntos conservados</option></select></label>
+<button id="cloudDemo">Probar dos capas</button>
 <label>Referencia de nube<select id="cloudRef"><option value="relative">Relativa · local XYZ</option><option value="absolute">Absoluta · misma proyección de la ortofoto</option></select></label>
 <details><summary>Ajuste de nube</summary><div class="row"><label>Desplazamiento X (m)<input id="cloudX" type="number" step="any" value="0"></label><label>Desplazamiento Y (m)<input id="cloudY" type="number" step="any" value="0"></label></div>
 <div class="row"><label>Desplazamiento Z (m)<input id="cloudZ" type="number" step="any" value="0"></label><label>Giro nube (°)<input id="cloudAngle" type="number" step="any" value="0"></label></div></details><button id="applyCloud">Aplicar referencia</button>
