@@ -23,6 +23,7 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 .plotfoot{z-index:1;padding:9px 14px;border-top:1px solid var(--line);background:#fff}.legend{display:flex;flex-wrap:wrap;gap:5px;color:#42505d}.legend span{font-size:12px;border:1px solid var(--line);border-radius:20px;padding:3px 7px;background:#f8fafc}.legend span::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:var(--swatch)}#message{font-size:12px;color:var(--muted);margin:7px 0 0}
 #controlHelp{position:fixed;z-index:20;max-width:min(280px,calc(100vw - 16px));pointer-events:none;background:#142b45;color:white;border:1px solid #54738b;border-radius:7px;box-shadow:0 4px 14px #102b4138;padding:8px 11px;font-size:13px;line-height:1.35} #controlHelp[hidden]{display:none}
 @media(max-width:850px){main{grid-template-columns:1fr;padding:10px;gap:10px}section{grid-row:1;min-height:63vh}.viewport,canvas{min-height:360px}.orientation{width:121px;top:48px;right:9px}.orientation svg{width:103px;height:103px}header{padding:10px}.badge{display:none}}
+.saved-list{display:grid;gap:6px;margin:6px 0 0;padding:0;list-style:none}.saved-list li{display:flex;gap:5px}.saved-list li button:first-child{min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}.saved-list button[aria-current=true]{border-color:#1262d5;background:#e8f1ff}.saved-empty{color:var(--muted);font-size:12px;margin:8px 0}.save-row{display:flex;gap:5px;margin-top:8px}.save-row input{min-width:0}.save-row button{flex:none}
 </style>
 <header>
 <div class="brand"><div class="mark" aria-hidden="true"></div><h1>Miramar <span>· Visor de visuales</span></h1><span id="modelBadge" class="badge"></span></div>
@@ -40,6 +41,10 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <label>Referencia vertical<select id="level"><option value="">Cota Z absoluta</option></select></label>
 <div class="row"><label>Cota base (m)<input id="base" type="number" step="any" value="0"></label><label>Entre plantas (m)<input id="rise" type="number" min=".01" step="any" value="3"></label></div>
 <div class="row"><label><span id="zlabel">Cota Z (m)</span><input id="z" type="number" step="any"></label><label>Paso de muestreo (m)<input id="step" type="number" min=".001" step="any" value=".05"></label></div></div></details>
+<details id="savedPanel" open><summary>Vistas guardadas <span id="savedCount"></span></summary><div class="panelbody">
+<div class="save-row"><input id="savedName" aria-label="Nombre de la vista" placeholder="Nombre opcional"><button id="saveView">Guardar vista</button></div>
+<p class="saved-empty" id="savedEmpty">Elige un punto o una posición libre y guarda la vista.</p>
+<ul id="savedViews" class="saved-list" aria-label="Vistas guardadas"></ul><div id="saveStatus" aria-live="polite"></div></div></details>
 <div class="panelfoot"><button class="primary" id="run">Calcular</button><div id="summary" aria-live="polite"></div></div></aside>
 <section aria-label="Visor del modelo"><div class="viewport">
 <div class="plottools" aria-label="Controles del dibujo"><button id="zoomIn" aria-label="Acercar">+</button><button id="zoomOut" aria-label="Alejar">−</button><button id="zoomReset" aria-label="Ajustar encuadre">⛶</button><button id="grid" aria-label="Retícula" aria-pressed="true">▦</button><button id="mode2d" aria-label="Vista en planta">2D</button><button id="mode3d" aria-label="Vista axonométrica">3D</button></div>
