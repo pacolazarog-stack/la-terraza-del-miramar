@@ -344,9 +344,31 @@ function adjustCone(x,y){
   $('aperture').value=Math.min(150,Math.max(10,angle)).toFixed(1);
   reportCone();draw();
 }
+function nearAim(x,y){
+  return aimHandle && Math.hypot(x-aimHandle[0],y-aimHandle[1])<=13;
+}
+function adjustDirection(x,y){
+  if(!unproject)return;
+  const [horizontal,vertical]=unproject(x,y), p=eye();
+  if(view==='plan'){
+    const dx=horizontal-p[0],dy=(face==='bottom'?-vertical:vertical)-p[1];
+    if(Math.hypot(dx,dy)<1e-6)return;
+    $('yaw').value=((Math.atan2(dy,dx)*180/Math.PI+360)%360).toFixed(2);
+  }else if(view==='elev'){
+    const axis=face==='right'||face==='left'?1:0;
+    const sign=face==='back'||face==='left'?-1:1;
+    const yaw=(value('yaw')||0)*Math.PI/180;
+    const projection=axis===0?Math.cos(yaw):Math.sin(yaw);
+    const dz=vertical-p[2];
+    const along=Math.abs(projection)<.015?0:(horizontal*sign-p[axis])/projection;
+    if(Math.hypot(along,dz)<1e-6)return;
+    $('pitch').value=(Math.atan2(dz,along)*180/Math.PI).toFixed(2);
+  }
+  reportCone();draw();
+}
 function stationName(point,index){return point.id || 'Punto '+(index+1);}
 
-let coneEdges=[], hoveredEdge=null, coneDrag=false, eyeMark=null, observerDrag=null, frameBounds=null;
+let coneEdges=[], hoveredEdge=null, coneDrag=false, eyeMark=null, observerDrag=null, frameBounds=null, aimHandle=null, directionDrag=false;
 function changes(){
   hoverPoint=null;hoveredEdge=null;hideHelp();
   results=null; panorama=null; $('export').disabled=true; $('summary').textContent='';
@@ -611,6 +633,22 @@ function draw(){
       for(const i of [0,12,24,36])line([p,rim[i]],'#ae662d',null,[5,4]);
     }
   }
+  if((panorama||observerDrag&&panoramic) && (view==='plan'||view==='elev')){
+    const {forward}=gaze();
+    const length=value('radius')*.63;
+    const flat=Math.hypot(forward[0],forward[1]);
+    const direction=view==='plan'?(flat>1e-7?[forward[0]/flat,forward[1]/flat,0]:null):forward;
+    if(direction){
+      const target=add(p,mul(direction,length));
+      const origin=project(p), tip=project(target);
+      if(Math.hypot(tip[0]-origin[0],tip[1]-origin[1])>20){
+        line([p,target],'#1b67c1',null,[7,4]);
+        aimHandle=tip;
+        ctx.beginPath();ctx.arc(...tip,7,0,Math.PI*2);ctx.fillStyle='#1b67c1';ctx.fill();
+        ctx.beginPath();ctx.arc(...tip,3,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
+      }
+    }
+  }
   if(view==='plan'){
     const selected=$('station').value;
     for(const [index,point] of (model.observadores||[]).entries()){
@@ -627,7 +665,7 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);if(view==='plan')eyeMark=q;ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#d97129';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:panorama?'Corte horizontal del cono. Arrastra un borde o usa la rueda para cambiar su apertura.':'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:panorama?'Tirador azul: orienta el cono. Bordes naranjas: ajustan la apertura.':'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Arrastra el tirador azul para inclinar el cono. Pulsa fuera del tirador para fijar la cota Z.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{hoverPoint=null;hideHelp();view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
 const cubeSvg=$('navigationCube');
@@ -753,7 +791,7 @@ document.addEventListener('keydown',e=>{
 });
 canvas.onpointerleave=()=>{
   lastPointer=null;
-  if(coneDrag||observerDrag)return;
+  if(coneDrag||observerDrag||directionDrag)return;
   if(view==='plan'){hoverPoint=null;hoveredEdge=null;canvas.style.cursor='';hideHelp();draw();}
 };
 for(const id of ['scene','level','z','base','rise','step','radius','angleStep']) $(id).oninput=changes;
@@ -1160,8 +1198,12 @@ $('export').onclick=()=>{
 };
 canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
+  const px=e.clientX-rect.left,py=e.clientY-rect.top;
+  if(e.button===0&&nearAim(px,py)){
+    directionDrag=true;hideHelp();canvas.style.cursor='grabbing';canvas.setPointerCapture(e.pointerId);return;
+  }
   if(view==='plan'&&e.button===0){
-    const x=e.clientX-rect.left,y=e.clientY-rect.top;
+    const x=px,y=py;
     if(unproject && eyeMark && Math.hypot(x-eyeMark[0],y-eyeMark[1])<=11){
       observerDrag={x,y,inverse:unproject,marks:stationMarks.slice(),moved:false,point:null,bounds:frameBounds};
       canvas.style.cursor='grabbing';hideHelp();canvas.setPointerCapture(e.pointerId);return;
@@ -1186,6 +1228,20 @@ canvas.onpointerdown=e=>{
   }
 };
 canvas.onpointermove=e=>{
+  if(directionDrag){
+    const rect=canvas.getBoundingClientRect();
+    adjustDirection(e.clientX-rect.left,e.clientY-rect.top);return;
+  }
+  if(!e.buttons && (view==='plan'||view==='elev')){
+    const rect=canvas.getBoundingClientRect();
+    if(nearAim(e.clientX-rect.left,e.clientY-rect.top)){
+      canvas.style.cursor='grab';
+      showHelp(null,e.clientX,e.clientY,view==='plan'?
+        'Dirección del cono · Arrastra para girar en planta.':
+        'Dirección del cono · Arrastra para cambiar la inclinación.');
+      return;
+    }
+  }
   if(observerDrag){
     const rect=canvas.getBoundingClientRect();
     const x=e.clientX-rect.left,y=e.clientY-rect.top;
@@ -1256,6 +1312,7 @@ canvas.onpointermove=e=>{
   reportCone();draw();
 };
 canvas.onlostpointercapture=()=>{
+  if(directionDrag){directionDrag=false;canvas.style.cursor='';}
   if(observerDrag){
     const {moved,point}=observerDrag;
     observerDrag=null;canvas.style.cursor='';
