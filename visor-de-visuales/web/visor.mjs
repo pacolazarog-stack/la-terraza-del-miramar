@@ -53,7 +53,8 @@ const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const help=$('controlHelp');
 const helpText={
-  zoomIn:'Acerca el dibujo.',
+  saveView:'Guarda esta posición, altura, dirección, escenario y encuadre para volver a abrirlos.',
+  zoomIn:'Acerca el dibujo. También puedes usar la rueda del ratón directamente sobre el visor.',
   zoomOut:'Aleja el dibujo.',
   zoomReset:'Vuelve a encuadrar todo el modelo.',
   grid:'Muestra u oculta la retícula de planta y alzado.',
@@ -82,7 +83,7 @@ function helpMessage(target){
     const name=target.getAttribute('aria-label');
     return 'Pulsa para abrir esta vista · '+name+'. Arrastra para girar el cubo.';
   }
-  return helpText[target.dataset.view || target.id] || '';
+  return target.dataset.help || helpText[target.dataset.view || target.id] || '';
 }
 function hideHelp(){
   help.hidden=true;
@@ -118,7 +119,7 @@ document.addEventListener('focusout',hideHelp);
 document.addEventListener('keydown',event=>{if(event.key==='Escape')hideHelp();});
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
 let face='front', cubeOrientation='';
-let zoom=1, showGrid=true;
+let zoom=1, showGrid=true, pan=[0,0], saved=[], storageKey='', selectedSaved=null;
 let model, results, view='plan', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
@@ -152,7 +153,7 @@ function load(data,name){
   if(data.observadores && (!Array.isArray(data.observadores) || !data.observadores.every(o=>o && point(o.ojo)))) {
     throw Error('Cada punto de la matriz debe tener un campo ojo con tres coordenadas numéricas.');
   }
-  model=data; zoom=1; $('model').textContent=name; $('modelBadge').textContent=name;
+  model=data; zoom=1; pan=[0,0]; loadSaved(data,name); $('model').textContent=name; $('modelBadge').textContent=name;
   for(const [id,items] of [['scene',data.escenarios],['target',data.huecos]]){
     $(id).replaceChildren(...items.map((item,i)=>new Option(item.id,i)));
   }
@@ -180,6 +181,7 @@ function selectStation(index){
   if(index==='') return;
   const p=model.observadores[Number(index)].ojo;
   $('station').value=index;
+  selectedSaved=null;renderSaved();
   $('level').value='';
   ['x','y','z'].forEach((id,i)=>{$(id).value=p[i];});
   view='eye';
@@ -271,7 +273,7 @@ function draw(){
       bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
     }
     const [x0,y0,x1,y1]=bounds, scale=zoom*Math.min((w-70)/Math.max(x1-x0,1),(h-65)/Math.max(y1-y0,1));
-    const ox=w/2-scale*(x0+x1)/2, oy=h/2+scale*(y0+y1)/2;
+    const ox=w/2-scale*(x0+x1)/2+pan[0], oy=h/2+scale*(y0+y1)/2+pan[1];
     project=q=>{const [x,y]=axes(q);return [ox+x*scale,oy-y*scale];};
     unproject=(x,y)=>[(x-ox)/scale,(oy-y)/scale];
     if(view!=='axon'&&showGrid){
@@ -481,10 +483,91 @@ for(const id of ['yaw','pitch']) $(id).oninput=draw;
 $('station').onchange=()=>selectStation($('station').value);
 $('target').onchange=aim;
 $('aim').onclick=()=>{view='eye';aim();};
+function loadSaved(data,name){
+  // Identifies this model across visits, even when another upload shares its filename.
+  const source=JSON.stringify(data);
+  let hash=2166136261;
+  for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);
+  storageKey='miramar:views:'+name+':'+(hash>>>0).toString(16);
+  try{
+    const previous=JSON.parse(localStorage.getItem(storageKey)||'[]');
+    saved=Array.isArray(previous)?previous:[];
+  }catch{saved=[];}
+  selectedSaved=null;renderSaved();
+}
+function persistSaved(){
+  try{
+    localStorage.setItem(storageKey,JSON.stringify(saved));
+    return true;
+  }catch{return false;}
+}
+function renderSaved(){
+  $('savedCount').textContent=saved.length?'('+saved.length+')':'';
+  $('savedEmpty').hidden=saved.length>0;
+  $('savedViews').replaceChildren(...saved.map((item,i)=>{
+    const row=document.createElement('li'), open=document.createElement('button'), remove=document.createElement('button');
+    open.textContent=item.name;
+    open.dataset.help='Recupera '+item.name+' con su punto, altura, dirección y escenario.';
+    open.setAttribute('aria-current',String(i===selectedSaved));
+    open.onclick=()=>loadView(i);
+    remove.textContent='×';remove.setAttribute('aria-label','Quitar '+item.name);
+    remove.dataset.help='Quita esta vista del grupo de vistas guardadas.';
+    remove.onclick=()=>{
+      saved.splice(i,1);
+      if(selectedSaved===i)selectedSaved=null;
+      else if(selectedSaved!==null && selectedSaved>i)selectedSaved--;
+      persistSaved();renderSaved();
+    };
+    row.append(open,remove);return row;
+  }));
+}
+function saveView(){
+  if(!model || !eye().every(Number.isFinite)){
+    $('saveStatus').textContent='Selecciona un punto o introduce coordenadas válidas.';
+    return;
+  }
+  const station=$('station').value, baseName=station===''?'Vista libre':stationName(model.observadores[Number(station)],Number(station));
+  const supplied=$('savedName').value.trim();
+  let name=supplied||baseName, suffix=2;
+  while(saved.some(item=>item.name===name))name=(supplied||baseName)+' · '+suffix++;
+  const fields={};
+  for(const id of ['scene','target','station','x','y','z','yaw','pitch','level','rise','base','step'])fields[id]=$(id).value;
+  saved.push({name,fields,view,face,az,elev,orbitBasis,zoom,pan:[...pan]});
+  selectedSaved=saved.length-1;
+  const persisted=persistSaved();
+  renderSaved();$('savedName').value='';
+  $('saveStatus').textContent=persisted?'Guardada en este navegador.':'Guardada para esta sesión.';
+}
+function loadView(index){
+  const item=saved[index];
+  for(const [id,value] of Object.entries(item.fields))$(id).value=value;
+  ({view,face,az,elev,orbitBasis,zoom,pan}=item);
+  pan=[...pan];orbitStart=null;cubeOrientation='';mouseLook=false;drag=null;lastPointer=null;
+  eyeStart=[value('yaw'),value('pitch')];selectedSaved=index;
+  changes();run();renderSaved();$('saveStatus').textContent='Vista recuperada: '+item.name;
+}
+$('saveView').onclick=saveView;
+$('savedName').addEventListener('keydown',e=>{if(e.key==='Enter')saveView();});
 $('run').onclick=run;
-$('zoomIn').onclick=()=>{zoom=Math.min(8,zoom*1.25);draw();};
-$('zoomOut').onclick=()=>{zoom=Math.max(.35,zoom/1.25);draw();};
-$('zoomReset').onclick=()=>{zoom=1;draw();};
+function zoomBy(factor,anchor){
+  const next=Math.max(.35,Math.min(8,zoom*factor));
+  if(anchor && view!=='eye'){
+    const [x,y,w,h]=anchor, ratio=next/zoom;
+    pan=[x-w/2+ratio*(pan[0]-x+w/2),y-h/2+ratio*(pan[1]-y+h/2)];
+  }
+  zoom=next;hoverPoint=null;hideHelp();draw();
+}
+$('zoomIn').onclick=()=>zoomBy(1.25);
+$('zoomOut').onclick=()=>zoomBy(1/1.25);
+$('zoomReset').onclick=()=>{zoom=1;pan=[0,0];draw();};
+canvas.addEventListener('wheel',event=>{
+  if(!model || !eye().every(Number.isFinite))return;
+  event.preventDefault();
+  const r=canvas.getBoundingClientRect();
+  const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?r.height:1);
+  zoomBy(Math.exp(-Math.max(-200,Math.min(200,delta))*.008),
+    [event.clientX-r.left,event.clientY-r.top,r.width,r.height]);
+},{passive:false});
 $('grid').onclick=()=>{showGrid=!showGrid;$('grid').setAttribute('aria-pressed',String(showGrid));draw();};
 $('mode2d').onclick=()=>document.querySelector('[data-view=plan]').click();
 $('mode3d').onclick=()=>document.querySelector('[data-view=axon]').click();
