@@ -151,6 +151,33 @@ function run(){
     $('export').disabled=false;draw();
   } catch(e){$('summary').textContent=e.message;}
 }
+let orbitBasis=null;
+function axesOfOrbit(){
+  if(orbitBasis)return orbitBasis;
+  const right=[Math.cos(az),Math.sin(az),0];
+  const up=[-Math.sin(az)*Math.sin(elev),Math.cos(az)*Math.sin(elev),Math.cos(elev)];
+  return [right,up,cross(right,up)];
+}
+function rotateVector(v, axis, angle){
+  return add(add(mul(v,Math.cos(angle)),mul(cross(axis,v),Math.sin(angle))),
+    mul(axis,dot(axis,v)*(1-Math.cos(angle))));
+}
+function spherePoint([x,y],rect){
+  const radius=Math.min(rect.width,rect.height)*.48;
+  const u=(x-rect.left-rect.width/2)/radius;
+  const v=(rect.top+rect.height/2-y)/radius;
+  const distance=u*u+v*v;
+  return unit([u,v,distance<=.5?Math.sqrt(1-distance):.5/Math.sqrt(distance)]);
+}
+function sphericalDrag(previous,current,rect){
+  const a=spherePoint(previous,rect), b=spherePoint(current,rect), axis=cross(a,b), length=norm(axis);
+  if(length<1e-10)return;
+  const axisUnit=mul(axis,1/length);
+  const angle=-Math.atan2(length,dot(a,b));
+  const basis=axesOfOrbit();
+  const toWorld=v=>basis.reduce((sum,direction,i)=>add(sum,mul(direction,v[i])),[0,0,0]);
+  orbitBasis=[[1,0,0],[0,1,0],[0,0,1]].map(v=>toWorld(rotateVector(v,axisUnit,angle)));
+}
 function draw(){
   const {width:w,height:h}=canvas.getBoundingClientRect(), dpr=devicePixelRatio;
   canvas.width=w*dpr; canvas.height=h*dpr; ctx.scale(dpr,dpr);
@@ -171,12 +198,12 @@ function draw(){
     depth=q=>camera(q)[2];
     project=q=>{const [x,y,z]=camera(q);return z>=.009999?[w/2+focal*x/z,h/2-focal*y/z]:null;};
   }else{
-    const r=[Math.cos(az),Math.sin(az),0], up=[-Math.sin(az)*Math.sin(elev),Math.cos(az)*Math.sin(elev),Math.cos(elev)];
+    const [r,up,sight]=axesOfOrbit();
     const horizontal=face==='right'||face==='left'?1:0;
     const sign=face==='back'||face==='left'?-1:1;
     const axes=view==='plan'?q=>[q[0],face==='bottom'?-q[1]:q[1]]:
       view==='elev'?q=>[sign*q[horizontal],q[2]]:q=>[dot(q,r),dot(q,up)];
-    depth=q=>dot(q,cross(r,up));
+    depth=q=>dot(q,sight);
     const bounds=[Infinity,Infinity,-Infinity,-Infinity];
     for(const q of [p,...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
       const [x,y]=axes(q);
@@ -238,7 +265,7 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra desde el centro para orbitar o cerca del borde para inclinar lateralmente.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
 const cubeSvg=$('navigationCube');
@@ -262,6 +289,7 @@ function cubeDirectionLabel([x,y,z]){
   return [z>0?'superior':z<0?'inferior':'',x>0?'frontal':'posterior',y<0?'derecho':'izquierdo'].filter(Boolean).join(' ');
 }
 function selectCube(item){
+  orbitBasis=null;
   if(item.key){
     face=item.key;
     view=item.axis===2?'plan':'elev';
@@ -277,13 +305,13 @@ function selectCube(item){
   mouseLook=false;lastPointer=null;drag=null;draw();
 }
 function renderCube(){
-  const right=[Math.cos(az),Math.sin(az),0];
-  const up=[-Math.sin(az)*Math.sin(elev),Math.cos(az)*Math.sin(elev),Math.cos(elev)];
-  const sight=cross(right,up);
+  const [right,up,sight]=axesOfOrbit();
   const position=q=>[82+26*dot(q,right),82-26*dot(q,up)];
   const compass=$('compassLabels');compass.replaceChildren();
   for(const [x,y,label] of [[0,1,'N'],[1,0,'E'],[0,-1,'S'],[-1,0,'O']]){
-    const angle=Math.atan2(dot([x,y,0],right),-dot([x,y,0],sight));
+    const heading=norm(sight.slice(0,2))>1e-6?sight:right;
+    const horizontalRight=unit([-heading[1],heading[0],0]);
+    const angle=Math.atan2(dot([x,y,0],horizontalRight),-dot([x,y,0],heading));
     const mark=svgNode('text',{x:82+68*Math.sin(angle),y:85-68*Math.cos(angle),'text-anchor':'middle'});
     mark.textContent=label;compass.append(mark);
   }
@@ -331,9 +359,10 @@ cubeSvg.onpointermove=e=>{
   const dx=e.clientX-cubeDrag.x,dy=e.clientY-cubeDrag.y;
   if(!cubeDrag.changed && Math.hypot(dx,dy)<4)return;
   const ring=!cubeDrag.item;
+  const previous=[cubeDrag.x,cubeDrag.y];
   cubeDrag={...cubeDrag,x:e.clientX,y:e.clientY,changed:true};
-  az+=dx*.016;
-  if(!ring)elev=Math.max(-1.48,Math.min(1.48,elev+dy*.016));
+  if(ring)orbitBasis=axesOfOrbit().map(v=>rotateVector(v,[0,0,1],dx*.016));
+  else sphericalDrag(previous,[e.clientX,e.clientY],cubeSvg.getBoundingClientRect());
   view='axon';mouseLook=false;cubeOrientation='';draw();
 };
 cubeSvg.onpointerup=()=>{
@@ -343,7 +372,8 @@ cubeSvg.onpointerup=()=>{
 };
 cubeSvg.onpointercancel=()=>{cubeDrag=null;};
 $('flipCube').onclick=()=>{
-  az+=Math.PI;elev=-elev;view='axon';mouseLook=false;cubeOrientation='';draw();
+  const [right,up,sight]=axesOfOrbit();
+  orbitBasis=[mul(right,-1),up,mul(sight,-1)];view='axon';mouseLook=false;cubeOrientation='';draw();
 };
 $('mouseLook').onclick=()=>{
   view='eye';mouseLook=!mouseLook;lastPointer=null;drag=null;draw();
@@ -637,7 +667,7 @@ canvas.onpointermove=e=>{
     $('yaw').value=wrap((value('yaw')||0)+dx*.35).toFixed(2);
     $('pitch').value=wrap((value('pitch')||0)+dy*.35).toFixed(2);
   }else{
-    cubeOrientation='';az+=dx*.009;elev=Math.max(-1.5,Math.min(1.5,elev+dy*.009));
+    cubeOrientation='';sphericalDrag(previous,position,canvas.getBoundingClientRect());
   }
   if(!mouseLook) drag=position;
   draw();
