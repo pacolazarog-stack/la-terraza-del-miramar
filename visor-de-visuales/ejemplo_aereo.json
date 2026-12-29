@@ -1,0 +1,77 @@
+{
+  "observadores": [
+    {
+      "id": "Ojo aéreo",
+      "ojo": [
+        500001,
+        4100001,
+        12
+      ]
+    }
+  ],
+  "huecos": [
+    {
+      "id": "Cubierta de prueba",
+      "base_izquierda": [
+        500000,
+        4100000,
+        8
+      ],
+      "base_derecha": [
+        500002,
+        4100000,
+        8
+      ],
+      "tercer_vertice": [
+        500000,
+        4100002,
+        8
+      ]
+    }
+  ],
+  "escenarios": [
+    {
+      "id": "Cubierta libre",
+      "triangulos_opacos": []
+    },
+    {
+      "id": "Mitad cubierta",
+      "triangulos_opacos": [
+        [
+          [
+            500000,
+            4100000,
+            9
+          ],
+          [
+            500001,
+            4100000,
+            9
+          ],
+          [
+            500001,
+            4100002,
+            9
+          ]
+        ],
+        [
+          [
+            500000,
+            4100000,
+            9
+          ],
+          [
+            500001,
+            4100002,
+            9
+          ],
+          [
+            500000,
+            4100002,
+            9
+          ]
+        ]
+      ]
+    }
+  ]
+}
