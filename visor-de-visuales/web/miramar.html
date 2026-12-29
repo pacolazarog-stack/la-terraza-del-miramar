@@ -127,6 +127,7 @@ function aim(){
   if(Math.hypot(dx,dy,dz)<1e-8) return;
   $('yaw').value=(Math.atan2(dy,dx)*180/Math.PI).toFixed(2);
   $('pitch').value=(Math.atan2(dz,Math.hypot(dx,dy))*180/Math.PI).toFixed(2);
+  eyeStart=[value('yaw'),value('pitch')];
   draw();
 }
 function selectStation(index){
@@ -151,7 +152,19 @@ function run(){
     $('export').disabled=false;draw();
   } catch(e){$('summary').textContent=e.message;}
 }
-let orbitBasis=null;
+let orbitBasis=null, orbitStart=null, eyeStart=null, cubeClickTimer=null;
+function rememberOrbit(){
+  if(!orbitStart)orbitStart={az,elev,basis:orbitBasis,label:cubeOrientation};
+}
+function resetOrbit(){
+  if(orbitStart){
+    ({az,elev,basis:orbitBasis,label:cubeOrientation}=orbitStart);
+    orbitStart=null;
+  }else{
+    orbitBasis=null;az=-.7;elev=.55;cubeOrientation='';
+  }
+  view='axon';draw();
+}
 function axesOfOrbit(){
   if(orbitBasis)return orbitBasis;
   const right=[Math.cos(az),Math.sin(az),0];
@@ -170,6 +183,7 @@ function spherePoint([x,y],rect){
   return unit([u,v,distance<=.5?Math.sqrt(1-distance):.5/Math.sqrt(distance)]);
 }
 function sphericalDrag(previous,current,rect){
+  rememberOrbit();
   const a=spherePoint(previous,rect), b=spherePoint(current,rect), axis=cross(a,b), length=norm(axis);
   if(length<1e-10)return;
   const axisUnit=mul(axis,1/length);
@@ -265,7 +279,7 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra desde el centro para orbitar o cerca del borde para inclinar lateralmente.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
 const cubeSvg=$('navigationCube');
@@ -289,7 +303,7 @@ function cubeDirectionLabel([x,y,z]){
   return [z>0?'superior':z<0?'inferior':'',x>0?'frontal':'posterior',y<0?'derecho':'izquierdo'].filter(Boolean).join(' ');
 }
 function selectCube(item){
-  orbitBasis=null;
+  orbitBasis=null;orbitStart=null;
   if(item.key){
     face=item.key;
     view=item.axis===2?'plan':'elev';
@@ -361,6 +375,7 @@ cubeSvg.onpointermove=e=>{
   const ring=!cubeDrag.item;
   const previous=[cubeDrag.x,cubeDrag.y];
   cubeDrag={...cubeDrag,x:e.clientX,y:e.clientY,changed:true};
+  rememberOrbit();
   if(ring)orbitBasis=axesOfOrbit().map(v=>rotateVector(v,[0,0,1],dx*.016));
   else sphericalDrag(previous,[e.clientX,e.clientY],cubeSvg.getBoundingClientRect());
   view='axon';mouseLook=false;cubeOrientation='';draw();
@@ -368,10 +383,17 @@ cubeSvg.onpointermove=e=>{
 cubeSvg.onpointerup=()=>{
   const item=cubeDrag?.changed?null:cubeDrag?.item;
   cubeDrag=null;
-  if(item)selectCube(item);
+  if(item){
+    clearTimeout(cubeClickTimer);
+    cubeClickTimer=setTimeout(()=>{cubeClickTimer=null;selectCube(item);},240);
+  }
+};
+cubeSvg.ondblclick=e=>{
+  e.preventDefault();clearTimeout(cubeClickTimer);cubeClickTimer=null;resetOrbit();
 };
 cubeSvg.onpointercancel=()=>{cubeDrag=null;};
 $('flipCube').onclick=()=>{
+  rememberOrbit();
   const [right,up,sight]=axesOfOrbit();
   orbitBasis=[mul(right,-1),up,mul(sight,-1)];view='axon';mouseLook=false;cubeOrientation='';draw();
 };
@@ -667,12 +689,19 @@ canvas.onpointermove=e=>{
     $('yaw').value=wrap((value('yaw')||0)+dx*.35).toFixed(2);
     $('pitch').value=wrap((value('pitch')||0)+dy*.35).toFixed(2);
   }else{
-    cubeOrientation='';sphericalDrag(previous,position,canvas.getBoundingClientRect());
+    rememberOrbit();cubeOrientation='';sphericalDrag(previous,position,canvas.getBoundingClientRect());
   }
   if(!mouseLook) drag=position;
   draw();
 };
 canvas.onlostpointercapture=()=>{drag=null;};
+canvas.ondblclick=e=>{
+  if(view==='axon'){e.preventDefault();resetOrbit();}
+  if(view==='eye' && eyeStart){
+    e.preventDefault();[$('yaw').value,$('pitch').value]=eyeStart;
+    lastPointer=null;draw();
+  }
+};
 new ResizeObserver(draw).observe(canvas);
 $('demo').click();
 }
