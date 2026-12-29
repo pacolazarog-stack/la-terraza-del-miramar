@@ -52,7 +52,7 @@ const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
-let reversed=false, face='front', cubeOrientation='';
+let face='front', cubeOrientation='';
 let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
@@ -126,6 +126,7 @@ function draw(){
   $('orientationName').textContent=view==='plan'?(face==='bottom'?'Vista inferior':'Vista superior'):
     view==='elev'?({front:'Alzado frontal',back:'Alzado posterior',right:'Alzado derecho',left:'Alzado izquierdo'}[face]||'Alzado frontal'):(view==='axon'&&cubeOrientation?cubeOrientation:names[view]);
   $('mouseLook').setAttribute('aria-pressed',String(mouseLook));
+  renderCube();
   unproject=null; stationMarks=[];
   if(!model||!eye().every(Number.isFinite))return;
   const p=eye(), tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
@@ -208,56 +209,109 @@ function draw(){
   $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
-const cubeEdges=[[1,-1,0],[1,1,0]];
-const cubeVertices=[[1,-1,1],[-1,-1,1],[1,1,1],[1,-1,-1]];
-function cubeDirection(vector){
-  return reversed?mul(vector,-1):vector;
+const cubeSvg=$('navigationCube');
+const NS='http://www.w3.org/2000/svg';
+const cubeFaces=[
+  {name:'Superior',key:'top',axis:2,sign:1,normal:[0,0,1]},
+  {name:'Inferior',key:'bottom',axis:2,sign:-1,normal:[0,0,-1]},
+  {name:'Frente',key:'front',axis:0,sign:1,normal:[1,0,0]},
+  {name:'Dorso',key:'back',axis:0,sign:-1,normal:[-1,0,0]},
+  {name:'Derecha',key:'right',axis:1,sign:-1,normal:[0,-1,0]},
+  {name:'Izquierda',key:'left',axis:1,sign:1,normal:[0,1,0]},
+];
+const cubeCorners=[-1,1].flatMap(x=>[-1,1].flatMap(y=>[-1,1].map(z=>[x,y,z])));
+let cubeDrag;
+function svgNode(kind,attrs){
+  const node=document.createElementNS(NS,kind);
+  for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+  return node;
 }
-function directionLabel(vector){
-  const [x,y,z]=cubeDirection(vector);
+function cubeDirectionLabel([x,y,z]){
   return [z>0?'superior':z<0?'inferior':'',x>0?'frontal':'posterior',y<0?'derecho':'izquierdo'].filter(Boolean).join(' ');
 }
-function cubeSelect(side){
-  face=reversed?{top:'bottom',front:'back',right:'left'}[side]:side;
-  mouseLook=false;lastPointer=null;drag=null;cubeOrientation='';
-  view=side==='top'?'plan':'elev';
-  draw();
-}
-function cubeAngle(vector,kind){
-  const [x,y,z]=cubeDirection(vector);
-  az=Math.atan2(x,-y);
-  elev=Math.atan2(z,Math.hypot(x,y));
-  view='axon';mouseLook=false;lastPointer=null;drag=null;
-  cubeOrientation=kind+' '+directionLabel(vector);
-  draw();
-}
-function bindCube(selector,callback){
-  document.querySelectorAll(selector).forEach(item=>{
-    item.onclick=()=>callback(item);
-    item.onkeydown=e=>{
-      if(e.key==='Enter'||e.key===' '){e.preventDefault();callback(item);}
-    };
-  });
-}
-bindCube('[data-face]',item=>cubeSelect(item.dataset.face));
-bindCube('[data-edge]',item=>cubeAngle(cubeEdges[item.dataset.edge],'Arista'));
-bindCube('[data-vertex]',item=>cubeAngle(cubeVertices[item.dataset.vertex],'Vértice'));
-$('flipCube').onclick=()=>{
-  reversed=!reversed;
-  $('flipCube').setAttribute('aria-pressed',String(reversed));
-  for(const [id,side,on,off,labelOn,labelOff] of [
-    ['cubeTop','top','INFERIOR','SUPERIOR','Vista inferior','Vista superior'],
-    ['cubeFront','front','DORSO','FRENTE','Alzado posterior','Alzado frontal'],
-    ['cubeRight','right','IZQUIERDA','DERECHA','Alzado lateral izquierdo','Alzado lateral derecho']
-  ]){
-    $(id).textContent=reversed?on:off;
-    document.querySelector('[data-face="'+side+'"]').setAttribute('aria-label',reversed?labelOn:labelOff);
+function selectCube(item){
+  if(item.key){
+    face=item.key;
+    view=item.axis===2?'plan':'elev';
+    cubeOrientation='';
+    // La imagen del cubo conserva una inclinación para que las otras caras sigan accesibles.
+    az=item.axis===2?-.7:Math.atan2(item.normal[0],-item.normal[1])+.35;
+    elev=item.key==='bottom'?-.62:.48;
+  }else{
+    const [x,y,z]=item.direction;
+    az=Math.atan2(x,-y);elev=Math.atan2(z,Math.hypot(x,y));
+    view='axon';cubeOrientation=item.label;
   }
-  document.querySelectorAll('[data-edge],[data-vertex]').forEach(item=>{
-    const vertex=item.dataset.vertex;
-    const vector=vertex===undefined?cubeEdges[item.dataset.edge]:cubeVertices[vertex];
-    item.setAttribute('aria-label',(vertex===undefined?'Arista ':'Vértice ')+directionLabel(vector));
-  });
+  mouseLook=false;lastPointer=null;drag=null;draw();
+}
+function renderCube(){
+  const right=[Math.cos(az),Math.sin(az),0];
+  const up=[-Math.sin(az)*Math.sin(elev),Math.cos(az)*Math.sin(elev),Math.cos(elev)];
+  const sight=cross(right,up);
+  const position=q=>[82+26*dot(q,right),82-26*dot(q,up)];
+  const compass=$('compassLabels');compass.replaceChildren();
+  for(const [x,y,label] of [[0,1,'N'],[1,0,'E'],[0,-1,'S'],[-1,0,'O']]){
+    const angle=Math.atan2(dot([x,y,0],right),-dot([x,y,0],sight));
+    const mark=svgNode('text',{x:82+68*Math.sin(angle),y:85-68*Math.cos(angle),'text-anchor':'middle'});
+    mark.textContent=label;compass.append(mark);
+  }
+  const geo=$('cubeGeometry');geo.replaceChildren();
+  const visible=cubeFaces.filter(f=>dot(f.normal,sight)>1e-5);
+  function put(shape,item,label){
+    const group=svgNode('g',{role:'button',tabindex:'0','aria-label':label});
+    const title=svgNode('title',{}); title.textContent=label;
+    group.append(title,shape);geo.append(group);
+    group.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectCube(item);}});
+    group.addEventListener('click',()=>selectCube(item));
+    group.cubeItem=item;
+    return group;
+  }
+  for(const f of visible){
+    const corners=cubeCorners.filter(q=>q[f.axis]===f.sign).map(position);
+    const center=position(f.normal);
+    corners.sort((a,b)=>Math.atan2(a[1]-center[1],a[0]-center[0])-Math.atan2(b[1]-center[1],b[0]-center[0]));
+    const group=put(svgNode('polygon',{points:corners.map(q=>q.join(',')).join(' '),
+      fill:['#bed7e5','#a8c9da','#d9eaf4'][f.axis]}),f,'Cara '+f.name.toLowerCase());
+    const caption=svgNode('text',{x:center[0],y:center[1]+3,'text-anchor':'middle'});
+    caption.textContent=f.name.toUpperCase();group.append(caption);
+  }
+  for(const [x,y,z] of cubeCorners){
+    if(z<0 || !visible.some(f=>f.axis<2 && [x,y,z][f.axis]===f.sign)) continue;
+    const a=position([x,y,-1]),b=position([x,y,1]);
+    const q=t=>add(a,mul(sub(b,a),t));
+    const from=q(.20),to=q(.80), direction=[x,y,0], label='Arista '+cubeDirectionLabel(direction);
+    put(svgNode('line',{x1:from[0],y1:from[1],x2:to[0],y2:to[1],stroke:'#126d83','stroke-width':6}),{direction,label},label);
+  }
+  for(const direction of cubeCorners){
+    if(!visible.some(f=>direction[f.axis]===f.sign)) continue;
+    const [cx,cy]=position(direction), label='Vértice '+cubeDirectionLabel(direction);
+    put(svgNode('circle',{cx,cy,r:4.7,fill:'#007c73',stroke:'white'}),{direction,label},label);
+  }
+}
+cubeSvg.onpointerdown=e=>{
+  if(e.button!==0)return;
+  const item=e.target.closest('g[role=button]')?.cubeItem;
+  cubeDrag={x:e.clientX,y:e.clientY,changed:false,item};
+  cubeSvg.setPointerCapture(e.pointerId);
+};
+cubeSvg.onpointermove=e=>{
+  if(!cubeDrag)return;
+  const dx=e.clientX-cubeDrag.x,dy=e.clientY-cubeDrag.y;
+  if(!cubeDrag.changed && Math.hypot(dx,dy)<4)return;
+  const ring=!cubeDrag.item;
+  cubeDrag={...cubeDrag,x:e.clientX,y:e.clientY,changed:true};
+  az+=dx*.016;
+  if(!ring)elev=Math.max(-1.48,Math.min(1.48,elev+dy*.016));
+  view='axon';mouseLook=false;cubeOrientation='';draw();
+};
+cubeSvg.onpointerup=()=>{
+  const item=cubeDrag?.changed?null:cubeDrag?.item;
+  cubeDrag=null;
+  if(item)selectCube(item);
+};
+cubeSvg.onpointercancel=()=>{cubeDrag=null;};
+$('flipCube').onclick=()=>{
+  az+=Math.PI;elev=-elev;view='axon';mouseLook=false;cubeOrientation='';draw();
 };
 $('mouseLook').onclick=()=>{
   view='eye';mouseLook=!mouseLook;lastPointer=null;drag=null;draw();
