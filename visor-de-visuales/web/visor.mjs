@@ -184,6 +184,16 @@ export function parsePTS(text){
   }
   return samples;
 }
+export function rcpReferences(xml){
+  const paths=xml.match(/[^<>"'\r\n=]+?\.rcs(?=\s|[<>"']|$)/gi)||[];
+  const byName=new Map();
+  for(const path of paths){
+    const value=path.trim().replace(/&amp;/g,'&');
+    const name=value.split(/[\\/]/).at(-1).trim();
+    if(name&&!byName.has(name.toLowerCase()))byName.set(name.toLowerCase(),name);
+  }
+  return [...byName.values()];
+}
 if(typeof document!=='undefined') main();
 function main(){
 const $=id=>document.getElementById(id);
@@ -998,6 +1008,41 @@ function importCloud(parsed,name){
   $('cloudStatus').textContent=name+' · '+parsed.length.toLocaleString('es')+' puntos. Usa el mismo sistema XYZ que el modelo para superponerlos.';
   draw();
 }
+let recapProject=null, scanFiles=new Set();
+function reportRecap(){
+  if(!recapProject)return;
+  const {name,refs}=recapProject, found=refs.filter(ref=>scanFiles.has(ref.toLowerCase())).length;
+  $('rcpStatus').textContent=name+' · '+refs.length+' referencias RCS únicas'+
+    (scanFiles.size?' · '+found+' cotejadas por nombre en la carpeta seleccionada.':'.');
+  $('rcpScans').replaceChildren(...refs.map(ref=>{
+    const item=document.createElement('li');
+    item.textContent=ref+(scanFiles.size?(scanFiles.has(ref.toLowerCase())?' · localizado':' · pendiente'):'');return item;
+  }));
+}
+$('rcpOpen').onclick=()=>$('rcpFile').click();
+$('rcsOpen').onclick=()=>$('rcsFiles').click();
+$('rcpFile').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    if(file.size>32*1024*1024)throw Error('El archivo maestro supera el límite de lectura de metadatos.');
+    const bytes=await file.arrayBuffer();
+    const xml=new TextDecoder(new Uint8Array(bytes)[0]===255?'utf-16le':new Uint8Array(bytes)[0]===254?'utf-16be':'utf-8').decode(bytes);
+    const parsed=new DOMParser().parseFromString(xml,'application/xml');
+    if(parsed.querySelector('parsererror'))throw Error('Esta variante del RCP no se reconoce como proyecto XML.');
+    const refs=rcpReferences(xml);
+    if(!refs.length)throw Error('No se encontraron referencias RCS legibles en el proyecto.');
+    recapProject={name:file.name,refs};reportRecap();
+  }catch(err){
+    recapProject=null;$('rcpScans').replaceChildren();
+    $('rcpStatus').textContent=err.message;
+  }finally{e.target.value='';}
+};
+$('rcsFiles').onchange=e=>{
+  scanFiles=new Set(Array.from(e.target.files).filter(f=>/\.rcs$/i.test(f.name)).map(f=>f.name.toLowerCase()));
+  if(recapProject)reportRecap();
+  else $('rcpStatus').textContent=scanFiles.size+' archivos RCS seleccionados. Abre el proyecto RCP para cotejarlos.';
+  e.target.value='';
+};
 $('openCloud').onclick=()=>$('cloudFile').click();
 $('cloudDemo').onclick=()=>{
   const points=[];
