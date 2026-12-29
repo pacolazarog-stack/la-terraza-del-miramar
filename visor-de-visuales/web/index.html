@@ -51,7 +51,8 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <p class="saved-empty" id="savedEmpty">Elige un punto o una posición libre y guarda la vista.</p>
 <ul id="savedViews" class="saved-list" aria-label="Vistas guardadas"></ul><div id="saveStatus" aria-live="polite"></div></div></details>
 <details open><summary>Alcance visual</summary><div class="panelbody">
-<label>Tipo de haz<select id="beam"><option value="sphere">Panorámico · 360°</option><option value="opening">Dirigido a los huecos</option></select></label>
+<label>Tipo de haz<select id="beam"><option value="sphere">Cono orientable · base 360°</option><option value="opening">Dirigido a los huecos</option></select></label>
+<label>Apertura del cono (°)<input id="aperture" type="number" min="10" max="150" step="1" value="90"></label>
 <div class="row"><label>Radio máximo (m)<input id="radius" type="number" min=".1" max="500" step=".1" value="8"></label><label>Paso angular (°)<input id="angleStep" type="number" min="2" max="45" step="1" value="10"></label></div>
 </div></details><div class="panelfoot"><button class="primary" id="run">Calcular</button><div id="summary" aria-live="polite"></div></div></aside>
 <section aria-label="Visor del modelo"><div class="viewport">
