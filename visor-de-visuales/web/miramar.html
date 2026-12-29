@@ -60,7 +60,11 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <p>Una correspondencia por línea, con dos o más lugares reconocibles. Usa coordenadas locales del plano en las dos últimas columnas, o Este y Norte según la opción elegida.</p>
 <label>Coordenadas de destino<select id="tieRef"><option value="local">X Y locales</option><option value="utm">Este Norte de la ortofoto</option></select></label>
 <button id="fitCloud">Calcular y aplicar giro y desplazamiento</button><p id="fitCloudStatus" aria-live="polite"></p></div></details>
-<p>Para proyectos de ReCap, abre el RCP con sus escaneos asociados en Autodesk ReCap y exporta el recorte a PTS.</p>
+<details><summary>Proyecto Autodesk ReCap</summary><div class="panelbody">
+<button id="rcpOpen">Abrir proyecto RCP</button><input id="rcpFile" type="file" accept=".rcp" hidden>
+<button id="rcsOpen">Comprobar carpeta de escaneos</button><input id="rcsFiles" type="file" webkitdirectory multiple hidden>
+<p id="rcpStatus" aria-live="polite"></p><ul id="rcpScans" style="max-height:160px;overflow:auto"></ul>
+<p>El proyecto y sus referencias se leen localmente. Para dibujar los puntos de los escaneos, usa un recorte exportado a PTS.</p></div></details>
 <label>Representación<select id="cloudMode"><option value="off">Solo el modelo</option><option value="points">Nube de puntos</option><option value="planes">Planos simplificados</option></select></label>
 <div class="row"><label>Tolerancia (m)<input id="planeTolerance" type="number" value=".03" min=".001" step=".001"></label><label>Celda de color (m)<input id="planeCell" type="number" value=".20" min=".01" step=".01"></label></div>
 <button id="reduceCloud">Reducir a planos</button><p id="cloudStatus" aria-live="polite"></p></div></details>
@@ -275,6 +279,16 @@ function parsePTS(text){
     samples.push({p:v.slice(0,3),rgb});
   }
   return samples;
+}
+function rcpReferences(xml){
+  const paths=xml.match(/[^<>"'\r\n=]+?\.rcs(?=\s|[<>"']|$)/gi)||[];
+  const byName=new Map();
+  for(const path of paths){
+    const value=path.trim().replace(/&amp;/g,'&');
+    const name=value.split(/[\\/]/).at(-1).trim();
+    if(name&&!byName.has(name.toLowerCase()))byName.set(name.toLowerCase(),name);
+  }
+  return [...byName.values()];
 }
 if(typeof document!=='undefined') main();
 function main(){
@@ -1090,6 +1104,41 @@ function importCloud(parsed,name){
   $('cloudStatus').textContent=name+' · '+parsed.length.toLocaleString('es')+' puntos. Usa el mismo sistema XYZ que el modelo para superponerlos.';
   draw();
 }
+let recapProject=null, scanFiles=new Set();
+function reportRecap(){
+  if(!recapProject)return;
+  const {name,refs}=recapProject, found=refs.filter(ref=>scanFiles.has(ref.toLowerCase())).length;
+  $('rcpStatus').textContent=name+' · '+refs.length+' referencias RCS únicas'+
+    (scanFiles.size?' · '+found+' cotejadas por nombre en la carpeta seleccionada.':'.');
+  $('rcpScans').replaceChildren(...refs.map(ref=>{
+    const item=document.createElement('li');
+    item.textContent=ref+(scanFiles.size?(scanFiles.has(ref.toLowerCase())?' · localizado':' · pendiente'):'');return item;
+  }));
+}
+$('rcpOpen').onclick=()=>$('rcpFile').click();
+$('rcsOpen').onclick=()=>$('rcsFiles').click();
+$('rcpFile').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    if(file.size>32*1024*1024)throw Error('El archivo maestro supera el límite de lectura de metadatos.');
+    const bytes=await file.arrayBuffer();
+    const xml=new TextDecoder(new Uint8Array(bytes)[0]===255?'utf-16le':new Uint8Array(bytes)[0]===254?'utf-16be':'utf-8').decode(bytes);
+    const parsed=new DOMParser().parseFromString(xml,'application/xml');
+    if(parsed.querySelector('parsererror'))throw Error('Esta variante del RCP no se reconoce como proyecto XML.');
+    const refs=rcpReferences(xml);
+    if(!refs.length)throw Error('No se encontraron referencias RCS legibles en el proyecto.');
+    recapProject={name:file.name,refs};reportRecap();
+  }catch(err){
+    recapProject=null;$('rcpScans').replaceChildren();
+    $('rcpStatus').textContent=err.message;
+  }finally{e.target.value='';}
+};
+$('rcsFiles').onchange=e=>{
+  scanFiles=new Set(Array.from(e.target.files).filter(f=>/\.rcs$/i.test(f.name)).map(f=>f.name.toLowerCase()));
+  if(recapProject)reportRecap();
+  else $('rcpStatus').textContent=scanFiles.size+' archivos RCS seleccionados. Abre el proyecto RCP para cotejarlos.';
+  e.target.value='';
+};
 $('openCloud').onclick=()=>$('cloudFile').click();
 $('cloudDemo').onclick=()=>{
   const points=[];
