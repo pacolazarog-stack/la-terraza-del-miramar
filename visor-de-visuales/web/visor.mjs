@@ -52,7 +52,7 @@ const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
-let model, results, view='axon', az=-.7, elev=.55, unproject, drag;
+let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[];
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
 const floor=()=>$('level').value===''?0:value('base')+Number($('level').value)*value('rise');
@@ -70,6 +70,9 @@ function load(data,name){
         (h.tercer_vertice?point(h.tercer_vertice):Number.isFinite(h.altura)&&h.altura>0)) ||
       !data.escenarios.every(s=>Array.isArray(s.triangulos_opacos)&&s.triangulos_opacos.every(t=>t.length===3&&t.every(point)))) throw Error('El modelo debe contener huecos y escenarios con coordenadas XYZ válidas.');
   data.huecos.forEach(shape);
+  if(data.observadores && (!Array.isArray(data.observadores) || !data.observadores.every(o=>o && point(o.ojo)))) {
+    throw Error('Cada punto de la matriz debe tener un campo ojo con tres coordenadas numéricas.');
+  }
   model=data; $('model').textContent=name;
   for(const [id,items] of [['scene',data.escenarios],['target',data.huecos]]){
     $(id).replaceChildren(...items.map((item,i)=>new Option(item.id,i)));
@@ -78,7 +81,31 @@ function load(data,name){
   const candidate=data.observadores?.[0]?.ojo;
   const p=point(candidate)?candidate:[0,0,1.65];
   ['x','y','z'].forEach((id,i)=>{$(id).value=p[i];});
+  $('station').replaceChildren(new Option('Posición libre',''),
+    ...(data.observadores || []).map((o,i)=>new Option(o.id || 'Punto '+(i+1),i)));
+  if(data.observadores?.length) $('station').value='0';
+  aim();
   changes(); run();
+}
+function aim(){
+  if(!model || !eye().every(Number.isFinite)) return;
+  const {a,u,v}=shape(model.huecos[$('target').selectedIndex]);
+  const [dx,dy,dz]=sub(add(a,mul(add(u,v),.5)),eye());
+  if(Math.hypot(dx,dy,dz)<1e-8) return;
+  $('yaw').value=(Math.atan2(dy,dx)*180/Math.PI).toFixed(2);
+  $('pitch').value=(Math.atan2(dz,Math.hypot(dx,dy))*180/Math.PI).toFixed(2);
+  draw();
+}
+function selectStation(index){
+  if(index==='') return;
+  const p=model.observadores[Number(index)].ojo;
+  $('station').value=index;
+  $('level').value='';
+  ['x','y','z'].forEach((id,i)=>{$(id).value=p[i];});
+  view='eye';
+  aim();
+  changes();
+  run();
 }
 function run(){
   try{
@@ -95,15 +122,14 @@ function draw(){
   const {width:w,height:h}=canvas.getBoundingClientRect(), dpr=devicePixelRatio;
   canvas.width=w*dpr; canvas.height=h*dpr; ctx.scale(dpr,dpr);
   views.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
-  unproject=null;
+  unproject=null; stationMarks=[];
   if(!model||!eye().every(Number.isFinite))return;
   const p=eye(), tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
   let project, depth, camera;
   if(view==='eye'){
-    const {a,u,v}=holes[$('target').selectedIndex];
-    const direction=sub(add(a,mul(add(u,v),.5)),p);
-    if(norm(direction)<1e-8){$('message').textContent='Separa el ojo del centro del hueco.';return;}
-    const f=unit(direction), r=unit(cross(f,Math.abs(f[2])>.999?[0,1,0]:[0,0,1])), up=cross(r,f), focal=w/2;
+    const yaw=(value('yaw')||0)*Math.PI/180, pitch=(value('pitch')||0)*Math.PI/180;
+    const f=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
+    const r=[Math.sin(yaw),-Math.cos(yaw),0], up=cross(r,f), focal=w/2;
     camera=q=>[dot(sub(q,p),r),dot(sub(q,p),up),dot(sub(q,p),f)];
     depth=q=>camera(q)[2];
     project=q=>{const [x,y,z]=camera(q);return z>=.009999?[w/2+focal*x/z,h/2-focal*y/z]:null;};
@@ -112,7 +138,7 @@ function draw(){
     const axes=view==='plan'?q=>[q[0],q[1]]:view==='elev'?q=>[q[0],q[2]]:q=>[dot(q,r),dot(q,up)];
     depth=q=>dot(q,cross(r,up));
     const bounds=[Infinity,Infinity,-Infinity,-Infinity];
-    for(const q of [p,...holes.flatMap(o=>o.corners),...tri.flat()]){
+    for(const q of [p,...(view==='plan'?(model.observadores||[]).map(o=>o.ojo):[]),...holes.flatMap(o=>o.corners),...tri.flat()]){
       const [x,y]=axes(q);
       bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
       bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
@@ -159,33 +185,66 @@ function draw(){
     }
     if(!camera)line([...corners,corners[0]],'#126797');
   }
+  if(view==='plan'){
+    ctx.font='12px system-ui';
+    const selected=$('station').value;
+    for(const [index,point] of (model.observadores||[]).entries()){
+      const [x,y]=project(point.ojo);
+      stationMarks.push({x,y,index});
+      ctx.beginPath();ctx.arc(x,y,7,0,2*Math.PI);
+      ctx.fillStyle=String(index)===selected?'#7233a0':'#a276c5';ctx.fill();
+      ctx.strokeStyle='#fff';ctx.stroke();
+      ctx.fillStyle='#542474';ctx.fillText(point.id || String(index+1),x+10,y-7);
+    }
+  }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:'Pulsa para situar X e Y. Retícula en metros.',elev:'Pulsa para fijar Z. Proyección X–Z del modelo completo.',axon:'Arrastra para girar.',eye:'Cámara orientada al hueco seleccionado. Perspectiva esquemática.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:'Pulsa un punto violeta para observar desde él, o pulsa fuera para situar el ojo libremente.',elev:'Pulsa para fijar Z. Proyección X–Z del modelo completo.',axon:'Arrastra para girar.',eye:'Arrastra para girar en horizontal y vertical. Usa Mirar al hueco para reorientar la cámara.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{view=b.dataset.view;draw();});
-for(const id of ['scene','level','z','x','y','base','rise','step']) $(id).oninput=changes;
-$('target').onchange=draw;
+for(const id of ['scene','level','z','base','rise','step']) $(id).oninput=changes;
+for(const id of ['x','y']) $(id).oninput=()=>{$('station').value='';changes();};
+for(const id of ['yaw','pitch']) $(id).oninput=draw;
+$('station').onchange=()=>selectStation($('station').value);
+$('target').onchange=aim;
+$('aim').onclick=()=>{view='eye';aim();};
 $('run').onclick=run;
 $('open').onclick=()=>$('file').click();
 $('file').onchange=async e=>{try{const f=e.target.files[0];if(f)load(JSON.parse(await f.text()),f.name);}catch(err){$('summary').textContent=err.message;}finally{e.target.value='';}};
 $('demo').onclick=async ()=>{try{const res=await fetch('./ejemplo.json');if(!res.ok)throw Error('No se pudo cargar el ejemplo.');load(await res.json(),'Modelo de prueba');}catch(e){$('summary').textContent=e.message;}};
 $('export').onclick=()=>{
-  const data={modelo:$('model').textContent, escenario:model.escenarios[scene()].id, ojo:eye(), paso_m:value('step'), medidas:results.map(({free,...m})=>m)};
+  const data={modelo:$('model').textContent, escenario:model.escenarios[scene()].id, punto_matriz:$('station').selectedOptions[0]?.value ? $('station').selectedOptions[0].textContent : null, ojo:eye(), paso_m:value('step'), medidas:results.map(({free,...m})=>m)};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})), a=document.createElement('a');
   a.href=url;a.download='miramar-visibilidad.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
-  if(view==='axon'){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
+  if(view==='axon'||view==='eye'){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
   if(unproject && (view==='plan'||view==='elev')){
-    const [x,y]=unproject(e.clientX-rect.left,e.clientY-rect.top);
-    $('x').value=x.toFixed(4);
-    if(view==='plan')$('y').value=y.toFixed(4);
-    else {$('level').value='';$('z').value=y.toFixed(4);}
+    const px=e.clientX-rect.left, py=e.clientY-rect.top;
+    const [x,y]=unproject(px,py);
+    if(view==='plan'){
+      const nearest=stationMarks.reduce((best,m)=>{
+        const distance=Math.hypot(px-m.x,py-m.y);
+        return distance<best.distance?{index:m.index,distance}:best;
+      },{distance:13});
+      if(nearest.index!==undefined){selectStation(String(nearest.index));return;}
+      $('station').value='';$('x').value=x.toFixed(4);$('y').value=y.toFixed(4);
+    }else {$('level').value='';$('z').value=y.toFixed(4);}
     changes();
   }
 };
-canvas.onpointermove=e=>{if(drag){az+=(e.clientX-drag[0])*.009;elev=Math.max(-1.5,Math.min(1.5,elev+(e.clientY-drag[1])*.009));drag=[e.clientX,e.clientY];draw();}};
+canvas.onpointermove=e=>{
+  if(!drag) return;
+  const dx=e.clientX-drag[0], dy=e.clientY-drag[1];
+  if(view==='eye'){
+    const wrap=n=>((n%360)+360)%360;
+    $('yaw').value=wrap((value('yaw')||0)+dx*.35).toFixed(2);
+    $('pitch').value=wrap((value('pitch')||0)+dy*.35).toFixed(2);
+  }else{
+    az+=dx*.009;elev=Math.max(-1.5,Math.min(1.5,elev+dy*.009));
+  }
+  drag=[e.clientX,e.clientY];draw();
+};
 canvas.onlostpointercapture=()=>{drag=null;};
 new ResizeObserver(draw).observe(canvas);
 $('demo').click();
