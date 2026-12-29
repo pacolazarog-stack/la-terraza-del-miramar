@@ -60,7 +60,11 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <p>Una correspondencia por línea, con dos o más lugares reconocibles. Usa coordenadas locales del plano en las dos últimas columnas, o Este y Norte según la opción elegida.</p>
 <label>Coordenadas de destino<select id="tieRef"><option value="local">X Y locales</option><option value="utm">Este Norte de la ortofoto</option></select></label>
 <button id="fitCloud">Calcular y aplicar giro y desplazamiento</button><p id="fitCloudStatus" aria-live="polite"></p></div></details>
-<p>Para proyectos de ReCap, abre el RCP con sus escaneos asociados en Autodesk ReCap y exporta el recorte a PTS.</p>
+<details><summary>Proyecto Autodesk ReCap</summary><div class="panelbody">
+<button id="rcpOpen">Abrir proyecto RCP</button><input id="rcpFile" type="file" accept=".rcp" hidden>
+<button id="rcsOpen">Comprobar carpeta de escaneos</button><input id="rcsFiles" type="file" webkitdirectory multiple hidden>
+<p id="rcpStatus" aria-live="polite"></p><ul id="rcpScans" style="max-height:160px;overflow:auto"></ul>
+<p>El proyecto y sus referencias se leen localmente. Para dibujar los puntos de los escaneos, usa un recorte exportado a PTS.</p></div></details>
 <label>Representación<select id="cloudMode"><option value="off">Solo el modelo</option><option value="points">Nube de puntos</option><option value="planes">Planos simplificados</option></select></label>
 <div class="row"><label>Tolerancia (m)<input id="planeTolerance" type="number" value=".03" min=".001" step=".001"></label><label>Celda de color (m)<input id="planeCell" type="number" value=".20" min=".01" step=".01"></label></div>
 <button id="reduceCloud">Reducir a planos</button><p id="cloudStatus" aria-live="polite"></p></div></details>
