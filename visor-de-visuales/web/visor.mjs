@@ -53,6 +53,13 @@ const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
 const help=$('controlHelp');
 const helpText={
+  zoomIn:'Acerca el dibujo.',
+  zoomOut:'Aleja el dibujo.',
+  zoomReset:'Vuelve a encuadrar todo el modelo.',
+  grid:'Muestra u oculta la retícula de planta y alzado.',
+  mode2d:'Vuelve a la vista en planta.',
+  mode3d:'Abre la vista axonométrica.',
+
   demo:'Carga la matriz de prueba de nueve puntos y calcula el escenario inicial.',
   open:'Abre un archivo JSON del visor con puntos de observación, huecos y obstáculos.',
   aim:'Orienta la mirada hacia el centro del hueco elegido.',
@@ -111,7 +118,8 @@ document.addEventListener('focusout',hideHelp);
 document.addEventListener('keydown',event=>{if(event.key==='Escape')hideHelp();});
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
 let face='front', cubeOrientation='';
-let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
+let zoom=1, showGrid=true;
+let model, results, view='plan', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
 const value=id=>$(id).valueAsNumber;
 const floor=()=>$('level').value===''?0:value('base')+Number($('level').value)*value('rise');
@@ -144,7 +152,7 @@ function load(data,name){
   if(data.observadores && (!Array.isArray(data.observadores) || !data.observadores.every(o=>o && point(o.ojo)))) {
     throw Error('Cada punto de la matriz debe tener un campo ojo con tres coordenadas numéricas.');
   }
-  model=data; $('model').textContent=name;
+  model=data; zoom=1; $('model').textContent=name; $('modelBadge').textContent=name;
   for(const [id,items] of [['scene',data.escenarios],['target',data.huecos]]){
     $(id).replaceChildren(...items.map((item,i)=>new Option(item.id,i)));
   }
@@ -245,7 +253,7 @@ function draw(){
   if(view==='eye'){
     const yaw=(value('yaw')||0)*Math.PI/180, pitch=(value('pitch')||0)*Math.PI/180;
     const f=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
-    const r=[Math.sin(yaw),-Math.cos(yaw),0], up=cross(r,f), focal=w/2;
+    const r=[Math.sin(yaw),-Math.cos(yaw),0], up=cross(r,f), focal=w*zoom/2;
     camera=q=>[dot(sub(q,p),r),dot(sub(q,p),up),dot(sub(q,p),f)];
     depth=q=>camera(q)[2];
     project=q=>{const [x,y,z]=camera(q);return z>=.009999?[w/2+focal*x/z,h/2-focal*y/z]:null;};
@@ -262,12 +270,12 @@ function draw(){
       bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
       bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
     }
-    const [x0,y0,x1,y1]=bounds, scale=Math.min((w-70)/Math.max(x1-x0,1),(h-65)/Math.max(y1-y0,1));
+    const [x0,y0,x1,y1]=bounds, scale=zoom*Math.min((w-70)/Math.max(x1-x0,1),(h-65)/Math.max(y1-y0,1));
     const ox=w/2-scale*(x0+x1)/2, oy=h/2+scale*(y0+y1)/2;
     project=q=>{const [x,y]=axes(q);return [ox+x*scale,oy-y*scale];};
     unproject=(x,y)=>[(x-ox)/scale,(oy-y)/scale];
-    if(view!=='axon'){
-      ctx.strokeStyle='#dbe6ed';ctx.fillStyle='#496478';ctx.font='12px system-ui';
+    if(view!=='axon'&&showGrid){
+      ctx.strokeStyle='#dae2eb';ctx.fillStyle='#496478';ctx.font='12px system-ui';
       const inc=10**Math.ceil(Math.log10(30/scale));
       for(let x=Math.ceil(-ox/scale/inc)*inc;x<=(w-ox)/scale;x+=inc){
         const px=ox+x*scale;ctx.beginPath();ctx.moveTo(px,0);ctx.lineTo(px,h);ctx.stroke();ctx.fillText(Number(x.toPrecision(5)),px+3,h-7);
@@ -296,13 +304,32 @@ function draw(){
   const ordered=view==='axon'?[...tri].sort((a,b)=>average(a)-average(b)):[...tri].sort((a,b)=>average(b)-average(a));
   for(const t of ordered)line([...t,t[0]],'#8da4b4','#b4c3ceaa');
   for(const [i,{corners}] of holes.entries()){
-    if(!camera)for(const q of corners)line([p,q],'#976127',null,[5,4]);
+    if(view==='plan'){
+      const ends=corners.map(v=>project(v));
+      const [x,y]=project(p);
+      const gradient=ctx.createRadialGradient(x,y,0,x,y,Math.max(1,...ends.map(v=>Math.hypot(v[0]-x,v[1]-y))));
+      gradient.addColorStop(0,'#e28a373b');gradient.addColorStop(1,'#e28a370b');
+      line([p,corners[0],corners[1]],'transparent',gradient);
+    }
+    if(!camera)for(const q of corners)line([p,q],'#cb783e',null,[5,4]);
     const free=results?.[i].free??[], stride=Math.max(1,Math.ceil(free.length/100));
     for(let j=0;j<free.length;j+=stride){
       if(!camera)line([p,free[j]],'#0b876641');
       const xy=project(free[j]); if(xy){ctx.fillStyle='#008767';ctx.fillRect(xy[0]-1.5,xy[1]-1.5,3,3);}
     }
-    if(!camera)line([...corners,corners[0]],'#126797');
+    if(!camera){
+      ctx.lineWidth=view==='plan'?3:1.5;
+      line([...corners,corners[0]],'#2277d8');
+      ctx.lineWidth=1;
+      if(view==='plan'){
+        const [px,py]=project(mul(add(corners[0],corners[1]),.5));
+        const name=model.huecos[i].id;
+        ctx.font='12px system-ui';
+        const textWidth=ctx.measureText(name).width;
+        ctx.fillStyle='#e6f0fc';ctx.fillRect(px+8,py-11,textWidth+12,21);
+        ctx.fillStyle='#25578e';ctx.fillText(name,px+14,py+4);
+      }
+    }
   }
   if(view==='plan'){
     const selected=$('station').value;
@@ -313,12 +340,13 @@ function draw(){
         ctx.beginPath();ctx.arc(x,y,11,0,2*Math.PI);
         ctx.strokeStyle='#7233a0';ctx.lineWidth=2;ctx.stroke();ctx.lineWidth=1;
       }
+      ctx.beginPath();ctx.arc(x,y,9,0,2*Math.PI);ctx.fillStyle='#ad54c82f';ctx.fill();
       ctx.beginPath();ctx.arc(x,y,snap?6:5,0,2*Math.PI);
       ctx.fillStyle=String(index)===selected||snap?'#7233a0':'#a276c5';ctx.fill();
       ctx.strokeStyle='#fff';ctx.stroke();
     }
   }
-  if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#bc5027';ctx.fill();}
+  if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#d97129';ctx.fill();}
   $('message').textContent=names[view]+' · '+({plan:'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{hoverPoint=null;hideHelp();view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
@@ -454,6 +482,12 @@ $('station').onchange=()=>selectStation($('station').value);
 $('target').onchange=aim;
 $('aim').onclick=()=>{view='eye';aim();};
 $('run').onclick=run;
+$('zoomIn').onclick=()=>{zoom=Math.min(8,zoom*1.25);draw();};
+$('zoomOut').onclick=()=>{zoom=Math.max(.35,zoom/1.25);draw();};
+$('zoomReset').onclick=()=>{zoom=1;draw();};
+$('grid').onclick=()=>{showGrid=!showGrid;$('grid').setAttribute('aria-pressed',String(showGrid));draw();};
+$('mode2d').onclick=()=>document.querySelector('[data-view=plan]').click();
+$('mode3d').onclick=()=>document.querySelector('[data-view=axon]').click();
 $('open').onclick=()=>$('file').click();
 $('file').onchange=async e=>{try{const f=e.target.files[0];if(f)load(JSON.parse(await f.text()),f.name);}catch(err){$('summary').textContent=err.message;}finally{e.target.value='';}};
 $('demo').onclick=async ()=>{try{const res=await fetch('./ejemplo.json');if(!res.ok)throw Error('No se pudo cargar el ejemplo.');load(await res.json(),'Modelo de prueba');}catch(e){$('summary').textContent=e.message;}};
