@@ -151,6 +151,39 @@ export function geoFrame(directory,keys,width,height){
   return {world,epsg:keys.ProjectedCSTypeGeoKey,
     metric:keys.GTModelTypeGeoKey===1&&(!keys.ProjLinearUnitsGeoKey||keys.ProjLinearUnitsGeoKey===9001)};
 }
+export function estimateRigidity(pairs){
+  if(pairs.length<2)throw Error('Introduce al menos dos correspondencias separadas.');
+  const mean=i=>[0,1].map(j=>pairs.reduce((sum,p)=>sum+p[i][j],0)/pairs.length);
+  const source=mean(0), target=mean(1);
+  let real=0, imaginary=0, spread=0;
+  for(const [a,b] of pairs){
+    const u=sub(a,source), v=sub(b,target);
+    real+=dot(u,v);imaginary+=u[0]*v[1]-u[1]*v[0];spread+=dot(u,u);
+  }
+  if(spread<1e-10||Math.hypot(real,imaginary)<1e-10)throw Error('Los puntos no permiten calcular un giro estable.');
+  const angle=Math.atan2(imaginary,real), c=Math.cos(angle), s=Math.sin(angle);
+  const rotate=([x,y])=>[c*x-s*y,s*x+c*y];
+  const offset=sub(target,rotate(source));
+  const errors=pairs.map(([a,b])=>norm(sub(add(rotate(a),offset),b)));
+  return {angle,offset,rms:Math.sqrt(errors.reduce((sum,e)=>sum+e*e,0)/errors.length),max:Math.max(...errors)};
+}
+export function parsePTS(text){
+  const first=text.search(/\r?\n/);
+  const header=first<0?'':text.slice(0,first).trim();
+  const data=/^\d+$/.test(header)?text.slice(first+1):text;
+  const lines=data.split(/\r?\n/).filter(line=>line.trim()&&!line.trimStart().startsWith('#'));
+  if(!lines.length)throw Error('El PTS no contiene puntos.');
+  const stride=Math.max(1,Math.ceil(lines.length/200000));
+  const samples=[];
+  for(let i=0;i<lines.length;i+=stride){
+    const v=lines[i].trim().split(/\s+/).map(Number);
+    if(![3,4,6,7].includes(v.length)||!v.every(Number.isFinite))throw Error('Fila PTS inválida: '+(i+1));
+    const rgb=v.length>=6?v.slice(-3):[117,143,161];
+    if(rgb.some(c=>c<0||c>255))throw Error('El color PTS debe estar entre 0 y 255.');
+    samples.push({p:v.slice(0,3),rgb});
+  }
+  return samples;
+}
 if(typeof document!=='undefined') main();
 function main(){
 const $=id=>document.getElementById(id);
@@ -161,6 +194,7 @@ const helpText={
   orthoOpen:'Carga un GeoTIFF métrico o una imagen de colocación manual.',
   pickOrigin:'Pulsa y elige sobre la ortofoto dónde situar el origen local.',
   fitOrtho:'Encuadra toda la ortofoto en planta.',
+  fitCloud:'Ajusta por mínimos cuadrados el giro horizontal y el desplazamiento de la nube y muestra los errores.',
   applyCloud:'Coloca la nube con el sistema y los ajustes indicados.',
 
   cloudDemo:'Carga una nube sintética coloreada con un hueco para probar la simplificación.',
@@ -922,6 +956,28 @@ function placeCloud(){
   try{importCloud(transformedCloud(cloudSource.points),cloudSource.name);}
   catch(err){$('cloudStatus').textContent=err.message;}
 }
+$('fitCloud').onclick=()=>{
+  const status=$('fitCloudStatus');
+  try{
+    if(!cloudSource)throw Error('Carga primero una nube de puntos.');
+    const utm=$('tieRef').value==='utm', absolute=$('cloudRef').value==='absolute';
+    if((utm||absolute)&&!(ortho?.metric&&ortho.world))throw Error('Carga primero una ortofoto con proyección métrica.');
+    const rows=$('cloudTie').value.trim().split(/\r?\n/).filter(line=>line.trim());
+    if(rows.length>1000)throw Error('Usa un máximo de 1.000 correspondencias de control.');
+    const pairs=rows.map((line,i)=>{
+      const parts=line.includes(';')?line.split(';'):line.trim().split(/\s+/);
+      const n=parts.map(v=>v.trim()?Number(v.trim().replace(',','.')):NaN);
+      if(n.length!==4||!n.every(Number.isFinite))throw Error('Fila '+(i+1)+': introduce cuatro coordenadas.');
+      const asLocal=(x,y)=>rigid([x,y,origin()[2]],origin(),heading(),true).slice(0,2);
+      return [absolute?asLocal(n[0],n[1]):n.slice(0,2),utm?asLocal(n[2],n[3]):n.slice(2)];
+    });
+    const fit=estimateRigidity(pairs);
+    $('cloudX').value=fit.offset[0].toFixed(6);$('cloudY').value=fit.offset[1].toFixed(6);
+    $('cloudAngle').value=(fit.angle*180/Math.PI).toFixed(7);
+    placeCloud();
+    status.textContent=pairs.length+' pares · error medio cuadrático '+fit.rms.toFixed(3)+' m · error máximo '+fit.max.toFixed(3)+' m. Cota Z sin modificar.';
+  }catch(err){status.textContent=err.message;}
+};
 $('applyCloud').onclick=placeCloud;
 $('cloudRef').onchange=placeCloud;
 function importCloud(parsed,name){
@@ -956,7 +1012,8 @@ $('cloudFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   try{
     if(file.size>32*1024*1024)throw Error('Selecciona un archivo de hasta 32 MB.');
-    cloudSource={points:parseCloud(await file.text()),name:file.name};placeCloud();
+    const contents=await file.text();
+    cloudSource={points:/\.pts$/i.test(file.name)?parsePTS(contents):parseCloud(contents),name:file.name};placeCloud();
   }catch(err){$('cloudStatus').textContent=err.message;}
   finally{e.target.value='';}
 };
