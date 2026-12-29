@@ -199,8 +199,51 @@ function main(){
 const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
+const loadButtons=['demo','open','orthoOpen','openCloud','cloudDemo','rcpOpen','rcsOpen'];
+let currentLoad=null;
+function beginLoad(name){
+  currentLoad=name;
+  $('loadPanel').hidden=false;
+  $('loadPanel').dataset.state='busy';
+  $('loadDismiss').disabled=true;
+  loadButtons.forEach(id=>{$(id).disabled=true;});
+  stageLoad('Preparando la lectura');
+}
+function stageLoad(stage,percent){
+  if(currentLoad===null)return;
+  $('loadMessage').textContent=currentLoad+' · '+stage;
+  $('loadPercent').textContent=percent===undefined?'':percent+' %';
+  const bar=$('loadProgress');bar.hidden=false;
+  if(percent===undefined)bar.removeAttribute('value');
+  else bar.value=percent;
+}
+function finishLoad(stage,error=false){
+  stageLoad(stage,error?undefined:100);
+  $('loadPanel').dataset.state=error?'error':'done';
+  $('loadProgress').hidden=error;
+  $('loadDismiss').disabled=false;
+  loadButtons.forEach(id=>{$(id).disabled=false;});
+  currentLoad=null;
+}
+$('loadDismiss').onclick=()=>{$('loadPanel').hidden=true;};
+function readWithProgress(file,method){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onprogress=e=>{
+      if(e.lengthComputable && e.total)stageLoad('Leyendo archivo',Math.min(99,Math.floor(100*e.loaded/e.total)));
+    };
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error||Error('No se pudo leer el archivo.'));
+    reader.onabort=()=>reject(Error('Lectura cancelada.'));
+    stageLoad('Leyendo archivo',0);
+    if(method==='text')reader.readAsText(file);
+    else reader.readAsArrayBuffer(file);
+  });
+}
+function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
 const help=$('controlHelp');
 const helpText={
+  loadDismiss:'Cierra el estado de la última carga.',
   orthoOpen:'Carga un GeoTIFF métrico o una imagen de colocación manual.',
   pickOrigin:'Pulsa y elige sobre la ortofoto dónde situar el origen local.',
   fitOrtho:'Encuadra toda la ortofoto en planta.',
@@ -898,12 +941,15 @@ function orthoCorners(){
     .map(p=>rigid(p,corner,angle));
 }
 async function decodeOrtho(file){
+  const bytesIn=await readWithProgress(file,'buffer');
+  stageLoad('Decodificando imagen');
+  await nextPaint();
   if(!/\.tiff?$/i.test(file.name)){
-    const bitmap=await createImageBitmap(file);
+    const bitmap=await createImageBitmap(new Blob([bytesIn],{type:file.type}));
     return {bitmap,width:bitmap.width,height:bitmap.height};
   }
-  const {fromBlob}=await import('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm');
-  const tiff=await fromBlob(file), image=await tiff.getImage();
+  const {fromArrayBuffer}=await import('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm');
+  const tiff=await fromArrayBuffer(bytesIn), image=await tiff.getImage();
   const width=image.getWidth(),height=image.getHeight();
   const reference=geoFrame(image.getFileDirectory(),image.getGeoKeys(),width,height);
   const scale=Math.min(1,2400/Math.max(width,height)), outW=Math.round(width*scale),outH=Math.round(height*scale);
@@ -925,6 +971,7 @@ function fitOrtho(){
 $('orthoOpen').onclick=()=>$('orthoFile').click();
 $('orthoFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
+  beginLoad(file.name);
   $('orthoStatus').textContent='Leyendo la ortofoto…';
   try{
     const next=await decodeOrtho(file);
@@ -942,8 +989,8 @@ $('orthoFile').onchange=async e=>{
     $('orthoY').value=ortho.height*read('orthoScale')/2;
     $('orthoStatus').textContent=file.name+' · '+(valid?(ortho.epsg?'EPSG:'+ortho.epsg:'proyección métrica')+' · origen inicial en el centro.':'Indica el origen, escala y giro relativos.');
     if(cloudSource)placeCloud();
-    fitOrtho();
-  }catch(err){$('orthoStatus').textContent='No se pudo leer la imagen: '+err.message;}
+    fitOrtho();finishLoad('Ortofoto lista');
+  }catch(err){$('orthoStatus').textContent='No se pudo leer la imagen: '+err.message;finishLoad(err.message,true);}
   finally{e.target.value='';}
 };
 $('fitOrtho').onclick=fitOrtho;
@@ -963,8 +1010,8 @@ function transformedCloud(raw){
 }
 function placeCloud(){
   if(!cloudSource)return;
-  try{importCloud(transformedCloud(cloudSource.points),cloudSource.name);}
-  catch(err){$('cloudStatus').textContent=err.message;}
+  try{importCloud(transformedCloud(cloudSource.points),cloudSource.name);return true;}
+  catch(err){$('cloudStatus').textContent=err.message;return false;}
 }
 $('fitCloud').onclick=()=>{
   const status=$('fitCloudStatus');
@@ -1023,24 +1070,30 @@ $('rcpOpen').onclick=()=>$('rcpFile').click();
 $('rcsOpen').onclick=()=>$('rcsFiles').click();
 $('rcpFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
+  beginLoad(file.name);
   try{
     if(file.size>32*1024*1024)throw Error('El archivo maestro supera el límite de lectura de metadatos.');
-    const bytes=await file.arrayBuffer();
+    const bytes=await readWithProgress(file,'buffer');
+    stageLoad('Identificando referencias RCS');await nextPaint();
     const xml=new TextDecoder(new Uint8Array(bytes)[0]===255?'utf-16le':new Uint8Array(bytes)[0]===254?'utf-16be':'utf-8').decode(bytes);
     const parsed=new DOMParser().parseFromString(xml,'application/xml');
     if(parsed.querySelector('parsererror'))throw Error('Esta variante del RCP no se reconoce como proyecto XML.');
     const refs=rcpReferences(xml);
     if(!refs.length)throw Error('No se encontraron referencias RCS legibles en el proyecto.');
     recapProject={name:file.name,refs};reportRecap();
+    finishLoad('Proyecto leído · '+refs.length+' referencias · metadatos');
   }catch(err){
     recapProject=null;$('rcpScans').replaceChildren();
-    $('rcpStatus').textContent=err.message;
+    $('rcpStatus').textContent=err.message;finishLoad(err.message,true);
   }finally{e.target.value='';}
 };
 $('rcsFiles').onchange=e=>{
+  if(!e.target.files.length)return;
+  beginLoad('Carpeta de escaneos');
   scanFiles=new Set(Array.from(e.target.files).filter(f=>/\.rcs$/i.test(f.name)).map(f=>f.name.toLowerCase()));
   if(recapProject)reportRecap();
   else $('rcpStatus').textContent=scanFiles.size+' archivos RCS seleccionados. Abre el proyecto RCP para cotejarlos.';
+  finishLoad(scanFiles.size+' archivos RCS identificados por nombre');
   e.target.value='';
 };
 $('openCloud').onclick=()=>$('cloudFile').click();
@@ -1051,15 +1104,21 @@ $('cloudDemo').onclick=()=>{
     if(Math.abs(y)<.8 && z>.5 && z<2.1)continue;
     points.push({p:[4.3+.008*Math.sin(i+j),y,z],rgb:[120+i,145,200-j]});
   }
-  view='axon';$('cloudRef').value='relative';cloudSource={points,name:'Nube sintética'};placeCloud();
+  beginLoad('Nube sintética');
+  view='axon';$('cloudRef').value='relative';cloudSource={points,name:'Nube sintética'};
+  const ready=placeCloud();finishLoad(ready?points.length.toLocaleString('es')+' puntos preparados':$('cloudStatus').textContent,!ready);
 };
 $('cloudFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
+  beginLoad(file.name);
   try{
     if(file.size>32*1024*1024)throw Error('Selecciona un archivo de hasta 32 MB.');
-    const contents=await file.text();
-    cloudSource={points:/\.pts$/i.test(file.name)?parsePTS(contents):parseCloud(contents),name:file.name};placeCloud();
-  }catch(err){$('cloudStatus').textContent=err.message;}
+    const contents=await readWithProgress(file,'text');
+    stageLoad('Preparando puntos y colores');await nextPaint();
+    cloudSource={points:/\.pts$/i.test(file.name)?parsePTS(contents):parseCloud(contents),name:file.name};
+    if(!placeCloud())throw Error($('cloudStatus').textContent);
+    finishLoad(cloudSource.points.length.toLocaleString('es')+' puntos preparados');
+  }catch(err){$('cloudStatus').textContent=err.message;finishLoad(err.message,true);}
   finally{e.target.value='';}
 };
 $('cloudMode').onchange=()=>{
@@ -1109,7 +1168,16 @@ $('grid').onclick=()=>{showGrid=!showGrid;$('grid').setAttribute('aria-pressed',
 $('mode2d').onclick=()=>document.querySelector('[data-view=plan]').click();
 $('mode3d').onclick=()=>document.querySelector('[data-view=axon]').click();
 $('open').onclick=()=>$('file').click();
-$('file').onchange=async e=>{try{const f=e.target.files[0];if(f)load(JSON.parse(await f.text()),f.name);}catch(err){$('summary').textContent=err.message;}finally{e.target.value='';}};
+$('file').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  beginLoad(file.name);
+  try{
+    const contents=await readWithProgress(file,'text');
+    stageLoad('Preparando modelo');await nextPaint();
+    load(JSON.parse(contents),file.name);finishLoad('Modelo listo');
+  }catch(err){$('summary').textContent=err.message;finishLoad(err.message,true);}
+  finally{e.target.value='';}
+};
 $('demo').onclick=async ()=>{try{const res=await fetch('./ejemplo.json');if(!res.ok)throw Error('No se pudo cargar el ejemplo.');load(await res.json(),'Modelo de prueba');}catch(e){$('summary').textContent=e.message;}};
 $('export').onclick=()=>{
   const data={modelo:$('model').textContent, escenario:model.escenarios[scene()].id, punto_matriz:$('station').selectedOptions[0]?.value ? $('station').selectedOptions[0].textContent : null, ojo:eye(),
