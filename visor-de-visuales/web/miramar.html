@@ -320,10 +320,35 @@ function nearestStation(x,y){
   }
   return nearest;
 }
+function nearConeEdge(x,y){
+  let nearest=null,distance=11;
+  for(const [index,[a,b]] of coneEdges.entries()){
+    const dx=b[0]-a[0],dy=b[1]-a[1], length=dx*dx+dy*dy;
+    if(length<1)continue;
+    const t=((x-a[0])*dx+(y-a[1])*dy)/length;
+    if(t<.16||t>1.08)continue;
+    const d=Math.hypot(x-a[0]-Math.min(t,1)*dx,y-a[1]-Math.min(t,1)*dy);
+    if(d<distance){nearest=index;distance=d;}
+  }
+  return nearest;
+}
+function adjustCone(x,y){
+  if(!unproject)return;
+  const [xWorld,yProjected]=unproject(x,y), p=eye();
+  const yWorld=face==='bottom'?-yProjected:yProjected;
+  const dx=xWorld-p[0],dy=yWorld-p[1];
+  if(Math.hypot(dx,dy)<1e-6)return;
+  const {forward}=gaze();
+  const cosine=(forward[0]*dx+forward[1]*dy)/Math.hypot(dx,dy);
+  const angle=2*Math.acos(Math.max(-1,Math.min(1,cosine)))*180/Math.PI;
+  $('aperture').value=Math.min(150,Math.max(10,angle)).toFixed(1);
+  reportCone();draw();
+}
 function stationName(point,index){return point.id || 'Punto '+(index+1);}
 
+let coneEdges=[], hoveredEdge=null, coneDrag=false;
 function changes(){
-  hoverPoint=null;hideHelp();
+  hoverPoint=null;hoveredEdge=null;hideHelp();
   results=null; panorama=null; $('export').disabled=true; $('summary').textContent='';
   $('zlabel').textContent=$('level').value===''?'Cota Z (m)':'Altura sobre la planta (m)';
   draw();
@@ -441,7 +466,7 @@ function draw(){
     view==='elev'?({front:'Alzado frontal',back:'Alzado posterior',right:'Alzado derecho',left:'Alzado izquierdo'}[face]||'Alzado frontal'):(view==='axon'&&cubeOrientation?cubeOrientation:names[view]);
   $('mouseLook').setAttribute('aria-pressed',String(mouseLook));
   renderCube();
-  unproject=null; stationMarks=[], hoverPoint=null;
+  unproject=null; stationMarks=[], hoverPoint=null, coneEdges=[], hoveredEdge=null, coneDrag=false;
   if(!model||!eye().every(Number.isFinite))return;
   const cloudMode=$('cloudMode').value;
   const p=eye(), panoramic=$('beam').value==='sphere', tri=model.escenarios[scene()].triangulos_opacos, holes=model.huecos.map(shape);
@@ -564,6 +589,17 @@ function draw(){
           return add(p,[radius*Math.cos(a),radius*Math.sin(a),0]);
         });
         line([p,...arc,p],'#ae662d','#dd811213',[5,4]);
+        coneEdges=[arc[0],arc.at(-1)].map(q=>[project(p),project(q)]);
+        for(const [i,[start,end]] of coneEdges.entries()){
+          const handle=[start[0]+(end[0]-start[0])*.72,start[1]+(end[1]-start[1])*.72];
+          if(hoveredEdge===i||coneDrag){
+            ctx.beginPath();ctx.moveTo(...start);ctx.lineTo(...end);
+            ctx.strokeStyle='#c45d17';ctx.lineWidth=2;ctx.stroke();ctx.lineWidth=1;
+          }
+          ctx.beginPath();ctx.arc(...handle,hoveredEdge===i?6:4,0,Math.PI*2);
+          ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#c45d17';ctx.stroke();
+        }
+
       }
     }else{
       const rim=Array.from({length:49},(_,i)=>{
@@ -590,7 +626,7 @@ function draw(){
     }
   }
   if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#d97129';ctx.fill();}
-  $('message').textContent=names[view]+' · '+({plan:panorama?'Corte horizontal del cono a la altura del ojo. Usa la rueda para cambiar su apertura.':'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
+  $('message').textContent=names[view]+' · '+({plan:panorama?'Corte horizontal del cono. Arrastra un borde o usa la rueda para cambiar su apertura.':'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{hoverPoint=null;hideHelp();view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
 const cubeSvg=$('navigationCube');
@@ -716,7 +752,8 @@ document.addEventListener('keydown',e=>{
 });
 canvas.onpointerleave=()=>{
   lastPointer=null;
-  if(view==='plan'){hoverPoint=null;canvas.style.cursor='';hideHelp();draw();}
+  if(coneDrag)return;
+  if(view==='plan'){hoverPoint=null;hoveredEdge=null;canvas.style.cursor='';hideHelp();draw();}
 };
 for(const id of ['scene','level','z','base','rise','step','radius','angleStep']) $(id).oninput=changes;
 for(const id of ['x','y']) $(id).oninput=()=>{$('station').value='';changes();};
@@ -1122,6 +1159,12 @@ $('export').onclick=()=>{
 };
 canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
+  if(view==='plan'&&e.button===0){
+    const x=e.clientX-rect.left,y=e.clientY-rect.top;
+    if(!nearestStation(x,y)&&nearConeEdge(x,y)!==null){
+      coneDrag=true;hideHelp();canvas.style.cursor='ew-resize';canvas.setPointerCapture(e.pointerId);return;
+    }
+  }
   if(view==='eye' && e.button===0){
     mouseLook=!mouseLook;lastPointer=null;drag=null;draw();return;
   }
@@ -1138,18 +1181,26 @@ canvas.onpointerdown=e=>{
   }
 };
 canvas.onpointermove=e=>{
+  if(coneDrag){
+    const rect=canvas.getBoundingClientRect();
+    adjustCone(e.clientX-rect.left,e.clientY-rect.top);
+    return;
+  }
   if(view==='plan' && model && unproject && !e.buttons){
     const rect=canvas.getBoundingClientRect();
     const px=e.clientX-rect.left,py=e.clientY-rect.top;
     const mark=nearestStation(px,py);
     const index=mark?.index??null;
-    if(index!==hoverPoint){hoverPoint=index;draw();}
-    canvas.style.cursor=mark?'pointer':'crosshair';
+    const edge=mark?null:nearConeEdge(px,py);
+    if(index!==hoverPoint||edge!==hoveredEdge){hoverPoint=index;hoveredEdge=edge;draw();}
+    canvas.style.cursor=mark?'pointer':edge===null?'crosshair':'ew-resize';
     if(mark){
       const station=model.observadores[index];
       const [x,y,z]=station.ojo.map(v=>coordinateFormat.format(v));
       showHelp(null,rect.left+mark.x,rect.top+mark.y,
         stationName(station,index)+' · X '+x+' m · Y '+y+' m · Z '+z+' m');
+    }else if(edge!==null){
+      showHelp(null,e.clientX,e.clientY,'Apertura '+$('aperture').value+'° · Arrastra el borde para ajustar el cono.');
     }else{
       const [x,y]=unproject(px,py);
       const Y=face==='bottom'?-y:y;
@@ -1174,7 +1225,7 @@ canvas.onpointermove=e=>{
   if(!mouseLook) drag=position;
   reportCone();draw();
 };
-canvas.onlostpointercapture=()=>{drag=null;};
+canvas.onlostpointercapture=()=>{drag=null;if(coneDrag){coneDrag=false;hoveredEdge=null;draw();}};
 canvas.ondblclick=e=>{
   if(view==='axon'){e.preventDefault();resetOrbit();}
   if(view==='eye' && eyeStart){
