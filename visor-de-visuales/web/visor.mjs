@@ -51,6 +51,63 @@ function main(){
 const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
+const help=$('controlHelp');
+const helpText={
+  demo:'Carga la matriz de prueba de nueve puntos y calcula el escenario inicial.',
+  open:'Abre un archivo JSON del visor con puntos de observación, huecos y obstáculos.',
+  aim:'Orienta la mirada hacia el centro del hueco elegido.',
+  run:'Calcula los rayos libres desde la posición actual y la superficie visible de cada hueco.',
+  export:'Guarda las coordenadas del observador, el escenario y los resultados del cálculo en JSON.',
+  mouseLook:'Activa o desactiva el giro libre. En Desde el ojo también puedes hacer clic en el dibujo o pulsar Esc para salir.',
+  flipCube:'Gira el cubo hasta el lado contrario para alcanzar las orientaciones ocultas.',
+  compassRing:'Arrastra el anillo para cambiar el rumbo sin variar la inclinación. El norte corresponde al eje +Y.',
+  plan:'Muestra la planta. Pulsa un punto violeta para mirar desde él.',
+  elev:'Muestra el alzado. Pulsa en el dibujo para fijar la cota Z del ojo.',
+  axon:'Muestra la axonometría. Arrastra para girar en tres ejes y haz doble clic para volver a la orientación inicial.',
+  eye:'Mira desde el observador. Un clic activa o desactiva el giro libre y el doble clic recupera la dirección inicial.'
+};
+function helpTarget(element){
+  return element?.closest?.('button, #cubeGeometry [role=button], #compassRing');
+}
+function helpMessage(target){
+  if(!target)return '';
+  if(target.closest('#cubeGeometry')){
+    const name=target.getAttribute('aria-label');
+    return 'Pulsa para abrir esta vista · '+name+'. Arrastra para girar el cubo.';
+  }
+  return helpText[target.dataset.view || target.id] || '';
+}
+function hideHelp(){
+  help.hidden=true;
+  const described=document.querySelector('[aria-describedby="controlHelp"]');
+  described?.removeAttribute('aria-describedby');
+}
+function showHelp(target,x,y){
+  const message=helpMessage(target);
+  if(!message){hideHelp();return;}
+  if(help.textContent!==message)help.textContent=message;
+  help.hidden=false;
+  help.style.left=Math.max(8,Math.min(x+14,document.documentElement.clientWidth-help.offsetWidth-8))+'px';
+  const below=y+17;
+  help.style.top=Math.max(8,below+help.offsetHeight<=innerHeight-8?below:y-help.offsetHeight-12)+'px';
+}
+document.addEventListener('pointermove',event=>{
+  if(event.pointerType!=='touch'&&!event.buttons)showHelp(helpTarget(event.target),event.clientX,event.clientY);
+  else hideHelp();
+});
+document.addEventListener('pointerdown',hideHelp);
+document.addEventListener('pointerout',event=>{
+  if(helpTarget(event.target)!==helpTarget(event.relatedTarget))hideHelp();
+});
+document.addEventListener('focusin',event=>{
+  const target=helpTarget(event.target);
+  if(!target?.matches(':focus-visible') || !helpMessage(target))return;
+  const rect=target.getBoundingClientRect();
+  target.setAttribute('aria-describedby','controlHelp');
+  showHelp(target,rect.left,rect.bottom);
+});
+document.addEventListener('focusout',hideHelp);
+document.addEventListener('keydown',event=>{if(event.key==='Escape')hideHelp();});
 const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspectiva desde el ojo'};
 let face='front', cubeOrientation='';
 let model, results, view='axon', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
