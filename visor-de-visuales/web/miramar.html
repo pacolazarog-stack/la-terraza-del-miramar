@@ -25,12 +25,13 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 @media(max-width:850px){main{grid-template-columns:1fr;padding:10px;gap:10px}section{grid-row:1;min-height:63vh}.viewport,canvas{min-height:360px}.orientation{width:121px;top:48px;right:9px}.orientation svg{width:103px;height:103px}header{padding:10px}.badge{display:none}}
 .saved-list{display:grid;gap:6px;margin:6px 0 0;padding:0;list-style:none}.saved-list li{display:flex;gap:5px}.saved-list li button:first-child{min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}.saved-list button[aria-current=true]{border-color:#1262d5;background:#e8f1ff}.saved-empty{color:var(--muted);font-size:12px;margin:8px 0}.save-row{display:flex;gap:5px;margin-top:8px}.save-row input{min-width:0}.save-row button{flex:none}
 .loadbar{position:sticky;top:7px;z-index:10;margin:10px 18px 0;padding:8px 13px;background:#fff;border:1px solid var(--line);border-radius:8px}.loadbar[hidden]{display:none}.loadrow{display:flex;align-items:center;gap:12px}.loadrow output{flex:1;overflow-wrap:anywhere}.loadbar progress{width:100%;height:8px;display:block;margin:6px 0 2px;accent-color:var(--blue)}.loadbar[data-state=error]{border-color:#c55a47;color:#8f2f25}.loadrow button{padding:1px 8px}
+.loadbar progress[hidden]{display:none!important}.loadbadge{font-size:11px;font-weight:750;white-space:nowrap;color:#125087}.loadbar[data-state=error] .loadbadge{color:#982b1d}.loadbar[data-state=done] .loadbadge{color:#1d6b40}
 </style>
 <header>
 <div class="brand"><div class="mark" aria-hidden="true"></div><h1>Miramar <span>· Visor de visuales</span></h1><span id="modelBadge" class="badge"></span></div>
 <nav class="toolbar" aria-label="Vista"><button data-view="plan">Planta</button><button data-view="elev">Alzado</button><button data-view="axon">Axonometría</button><button data-view="eye">Desde el ojo</button><button id="mouseLook" aria-pressed="false">Orientar con ratón</button></nav>
 <div class="row"><button id="demo">Cargar ejemplo</button><button id="open" class="primary">Abrir modelo</button><button id="export" disabled>Exportar JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
-<div id="loadPanel" class="loadbar" hidden><div class="loadrow"><output id="loadMessage" aria-live="polite"></output><span id="loadPercent"></span><button id="loadDismiss" aria-label="Cerrar estado de carga">×</button></div><progress id="loadProgress" max="100" aria-label="Progreso de carga"></progress></div>
+<div id="loadPanel" class="loadbar" hidden><div class="loadrow"><strong class="loadbadge" id="loadBadge"></strong><output id="loadMessage" aria-live="polite"></output><span id="loadPercent"></span><button id="loadDismiss" aria-label="Cerrar estado de carga">×</button></div><progress id="loadProgress" max="100" aria-label="Progreso de carga"></progress></div>
 <main><aside>
 <div class="panelhead"><h2>Observador y modelo</h2><p id="model"></p></div>
 <details open><summary>Escenario y objetivo</summary><div class="panelbody">
@@ -303,6 +304,7 @@ function beginLoad(name){
   currentLoad=name;
   $('loadPanel').hidden=false;
   $('loadPanel').dataset.state='busy';
+  $('loadBadge').textContent='CARGANDO';
   $('loadDismiss').disabled=true;
   loadButtons.forEach(id=>{$(id).disabled=true;});
   stageLoad('Preparando la lectura');
@@ -311,13 +313,13 @@ function stageLoad(stage,percent){
   if(currentLoad===null)return;
   $('loadMessage').textContent=currentLoad+' · '+stage;
   $('loadPercent').textContent=percent===undefined?'':percent+' %';
-  const bar=$('loadProgress');bar.hidden=false;
-  if(percent===undefined)bar.removeAttribute('value');
-  else bar.value=percent;
+  const bar=$('loadProgress');bar.hidden=percent===undefined;
+  bar.value=percent??0;
 }
 function finishLoad(stage,error=false){
   stageLoad(stage,error?undefined:100);
   $('loadPanel').dataset.state=error?'error':'done';
+  $('loadBadge').textContent=error?'CARGA DETENIDA':'CARGA COMPLETA';
   $('loadProgress').hidden=error;
   $('loadDismiss').disabled=false;
   loadButtons.forEach(id=>{$(id).disabled=false;});
@@ -337,6 +339,41 @@ function readWithProgress(file,method){
     if(method==='text')reader.readAsText(file);
     else reader.readAsArrayBuffer(file);
   });
+}
+async function readLargePTS(file){
+  const limit=200000, chunkSize=2*1024*1024, points=[];
+  let carry='', count=0, row=0, seed=18341, seenHeader=false;
+  const decoder=new TextDecoder();
+  function take(line){
+    row++;
+    const text=line.trim();
+    if(!text||text.startsWith('#'))return;
+    if(!seenHeader && /^\d+$/.test(text)){seenHeader=true;return;}
+    seenHeader=true;
+    count++;
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const slot=count<=limit?count-1:Math.floor(seed/4294967296*count);
+    if(slot>=limit)return;
+    const values=text.split(/\s+/).map(Number);
+    if(![3,4,6,7].includes(values.length)||!values.every(Number.isFinite))throw Error('Fila PTS inválida: '+row);
+    const rgb=values.length>=6?values.slice(-3):[117,143,161];
+    if(rgb.some(c=>c<0||c>255))throw Error('Color PTS fuera del intervalo 0–255 en la fila '+row);
+    points[slot]={p:values.slice(0,3),rgb};
+  }
+  stageLoad('Leyendo por bloques y seleccionando puntos',0);
+  for(let offset=0;offset<file.size;offset+=chunkSize){
+    const end=Math.min(offset+chunkSize,file.size);
+    const part=await file.slice(offset,end).arrayBuffer();
+    const lines=(carry+decoder.decode(part,{stream:end<file.size})).split('\n');
+    carry=lines.pop();
+    if(carry.length>16384)throw Error('El archivo no contiene filas PTS de texto válidas.');
+    for(const line of lines)take(line);
+    stageLoad('Leyendo por bloques · '+count.toLocaleString('es')+' filas de puntos',Math.min(99,Math.floor(100*end/file.size)));
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(carry)take(carry);
+  if(!points.length)throw Error('El PTS no contiene puntos.');
+  return {points,count};
 }
 function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
 const help=$('controlHelp');
@@ -1210,12 +1247,21 @@ $('cloudFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   beginLoad(file.name);
   try{
-    if(file.size>32*1024*1024)throw Error('Selecciona un archivo de hasta 32 MB.');
-    const contents=await readWithProgress(file,'text');
-    stageLoad('Preparando puntos y colores');await nextPaint();
-    cloudSource={points:/\.pts$/i.test(file.name)?parsePTS(contents):parseCloud(contents),name:file.name};
+    const pts=/\.pts$/i.test(file.name);
+    if(!pts&&file.size>32*1024*1024)throw Error('Este formato admite hasta 32 MB. Para una nube grande, utiliza PTS.');
+    let points,count;
+    if(pts){
+      ({points,count}=await readLargePTS(file));
+    }else{
+      const contents=await readWithProgress(file,'text');
+      stageLoad('Preparando puntos y colores');await nextPaint();
+      points=parseCloud(contents);count=points.length;
+    }
+    stageLoad('Preparando la vista');await nextPaint();
+    cloudSource={points,name:file.name};
     if(!placeCloud())throw Error($('cloudStatus').textContent);
-    finishLoad(cloudSource.points.length.toLocaleString('es')+' puntos preparados');
+    const result=points.length.toLocaleString('es')+' puntos preparados'+(count>points.length?' de '+count.toLocaleString('es')+' leídos (muestra)':'');
+    finishLoad(result);
   }catch(err){$('cloudStatus').textContent=err.message;finishLoad(err.message,true);}
   finally{e.target.value='';}
 };
