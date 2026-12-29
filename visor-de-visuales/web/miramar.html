@@ -54,7 +54,14 @@ button:disabled{opacity:.55;cursor:default}#open,#demo,#export,#run,#aim{border-
 <div class="row"><label>Metros por píxel<input id="orthoScale" type="number" min=".000001" step="any" value=".02"></label><label>Giro imagen (°)<input id="orthoAngle" type="number" step="any" value="0"></label></div></details>
 <label>Opacidad <input id="orthoOpacity" type="range" min="0" max="1" step=".05" value=".8"></label><p id="orthoStatus" aria-live="polite"></p></div></details>
 <details><summary>Nube de puntos</summary><div class="panelbody">
-<button id="openCloud">Abrir nube XYZ / PTS</button> <button id="cloudDemo">Ejemplo de nube</button><input id="cloudFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv,.pts" hidden>
+<div><button id="openCloud">Cargar planta 2 y terraza</button><input id="cloudFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv,.pts" hidden>
+<label><input id="showUpper" style="width:auto" type="checkbox" checked> Mostrar planta 2 y terraza</label><p id="upperCount"></p></div>
+<div><button id="openLower">Cargar exterior y planta baja</button><input id="lowerFile" type="file" accept=".xyz,.xyzrgb,.txt,.csv,.pts" hidden>
+<label><input id="showLower" style="width:auto" type="checkbox" checked> Mostrar exterior y planta baja · Avenida del Mar</label><p id="lowerCount"></p></div>
+<label>Capa para el ajuste<select id="cloudActive"><option value="upper">Planta 2 y terraza</option><option value="lower">Exterior y planta baja · Avenida del Mar</option></select></label>
+<label>Puntos a conservar por capa<select id="cloudCapacity"><option value="200000">200.000 · ligero</option><option value="500000" selected>500.000 · equilibrado</option><option value="1000000">1.000.000 · alto</option><option value="2000000">2.000.000 · máximo</option></select></label>
+<label>Densidad en pantalla<select id="cloudDensity"><option value="45000">45.000 · fluido</option><option value="150000" selected>150.000 · detalle</option><option value="500000">500.000 · alta densidad</option><option value="all">Todos los puntos conservados</option></select></label>
+<button id="cloudDemo">Probar dos capas</button>
 <label>Referencia de nube<select id="cloudRef"><option value="relative">Relativa · local XYZ</option><option value="absolute">Absoluta · misma proyección de la ortofoto</option></select></label>
 <details><summary>Ajuste de nube</summary><div class="row"><label>Desplazamiento X (m)<input id="cloudX" type="number" step="any" value="0"></label><label>Desplazamiento Y (m)<input id="cloudY" type="number" step="any" value="0"></label></div>
 <div class="row"><label>Desplazamiento Z (m)<input id="cloudZ" type="number" step="any" value="0"></label><label>Giro nube (°)<input id="cloudAngle" type="number" step="any" value="0"></label></div></details><button id="applyCloud">Aplicar referencia</button>
@@ -298,7 +305,7 @@ function main(){
 const $=id=>document.getElementById(id);
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const views=[...document.querySelectorAll('[data-view]')];
-const loadButtons=['demo','open','orthoOpen','openCloud','cloudDemo','rcpOpen','rcsOpen'];
+const loadButtons=['demo','open','orthoOpen','openCloud','openLower','cloudDemo','rcpOpen','rcsOpen'];
 let currentLoad=null;
 function beginLoad(name){
   currentLoad=name;
@@ -340,8 +347,8 @@ function readWithProgress(file,method){
     else reader.readAsArrayBuffer(file);
   });
 }
-async function readLargePTS(file){
-  const limit=200000, chunkSize=2*1024*1024, points=[];
+async function readLargePTS(file,limit=200000){
+  const chunkSize=2*1024*1024, points=[];
   let carry='', count=0, row=0, seed=18341, seenHeader=false;
   const decoder=new TextDecoder();
   function take(line){
@@ -386,7 +393,8 @@ const helpText={
   applyCloud:'Coloca la nube con el sistema y los ajustes indicados.',
 
   cloudDemo:'Carga una nube sintética coloreada con un hueco para probar la simplificación.',
-  openCloud:'Carga puntos X Y Z en metros, con color R G B opcional de 0 a 255. Admite XYZ, TXT y CSV.',
+  openCloud:'Carga el recorte de planta 2 y terraza en XYZ o PTS.',
+  openLower:'Carga el recorte del exterior y la planta baja de Avenida del Mar en XYZ o PTS.',
   reduceCloud:'Busca superficies coplanares y dibuja celdas del color medio donde hay muestras.',
 
   saveView:'Guarda esta posición, altura, dirección, escenario y encuadre para volver a abrirlos.',
@@ -457,6 +465,19 @@ const names={plan:'Planta',elev:'Alzado X–Z',axon:'Axonometría',eye:'Perspect
 let face='front', cubeOrientation='';
 let cloud=[], simplified=[], cloudBounds=[], cloudAlone=false;
 let ortho=null, fitRaster=false, pickOrigin=false, cloudSource=null;
+const cloudLayers={upper:null,lower:null}, cloudSettings={upper:null,lower:null};
+const adjustmentIds=['cloudRef','cloudX','cloudY','cloudZ','cloudAngle','cloudTie','tieRef'];
+let activeLayer='upper';
+function selectCloudLayer(key){
+  cloudSettings[activeLayer]=Object.fromEntries(adjustmentIds.map(id=>[id,$(id).value]));
+  activeLayer=key;
+  $('cloudActive').value=key;
+  const settings=cloudSettings[key]||{cloudRef:'relative',cloudX:'0',cloudY:'0',cloudZ:'0',cloudAngle:'0',cloudTie:'',tieRef:'local'};
+  for(const id of adjustmentIds)$(id).value=settings[id];
+  cloudSource=cloudLayers[key];
+  $('fitCloudStatus').textContent='';
+}
+
 let zoom=1, showGrid=true, pan=[0,0], saved=[], storageKey='', selectedSaved=null;
 let model, results, panorama, view='plan', az=-.7, elev=.55, unproject, drag, stationMarks=[], mouseLook=false, lastPointer;
 for(const [i,name] of ['Baja','Primera','Segunda','Cubierta'].entries()) $('level').add(new Option(name,i));
@@ -750,7 +771,8 @@ function draw(){
     }
   }
   if(cloudMode==='points'){
-    const stride=Math.max(1,Math.ceil(cloud.length/45000));
+    const density=$('cloudDensity').value==='all'?cloud.length:Number($('cloudDensity').value);
+    const stride=Math.max(1,Math.ceil(cloud.length/Math.max(1,density)));
     for(let i=0;i<cloud.length;i+=stride){
       const {p,rgb}=cloud[i], xy=project(p);
       if(!xy)continue;
@@ -1123,7 +1145,7 @@ $('orthoFile').onchange=async e=>{
     $('orthoX').value=-ortho.width*read('orthoScale')/2;
     $('orthoY').value=ortho.height*read('orthoScale')/2;
     $('orthoStatus').textContent=file.name+' · '+(valid?(ortho.epsg?'EPSG:'+ortho.epsg:'proyección métrica')+' · origen inicial en el centro.':'Indica el origen, escala y giro relativos.');
-    if(cloudSource)placeCloud();
+    reprojectCloudLayers();
     fitOrtho();finishLoad('Ortofoto lista');
   }catch(err){$('orthoStatus').textContent='No se pudo leer la imagen: '+err.message;finishLoad(err.message,true);}
   finally{e.target.value='';}
@@ -1135,17 +1157,18 @@ $('pickOrigin').onclick=()=>{
   if(pickOrigin){fitOrtho();$('orthoStatus').textContent='Pulsa sobre la imagen para fijar el origen local.';}
 };
 for(const id of ['orthoRef','originE','originN','originAngle','originZ','orthoX','orthoY','orthoScale','orthoAngle','orthoOpacity']){
-  $(id).oninput=()=>{if(id.startsWith('origin')&&cloudSource&&$('cloudRef').value==='absolute')placeCloud();draw();};
+  $(id).oninput=()=>{if(id.startsWith('origin'))reprojectCloudLayers();draw();};
 }
 function transformedCloud(raw){
   const absolute=$('cloudRef').value==='absolute';
   if(absolute&&!(ortho?.metric&&ortho.world))throw Error('Para usar coordenadas absolutas, carga una ortofoto métrica de la misma proyección.');
   const offset=['cloudX','cloudY','cloudZ'].map(read), angle=degrees(read('cloudAngle'));
+  if(!absolute&&angle===0&&offset.every(v=>v===0))return raw;
   return raw.map(({p,rgb})=>({p:rigid(absolute?rigid(p,origin(),heading(),true):p,offset,angle),rgb}));
 }
 function placeCloud(){
   if(!cloudSource)return;
-  try{importCloud(transformedCloud(cloudSource.points),cloudSource.name);return true;}
+  try{cloudSource.placed=transformedCloud(cloudSource.points);refreshCloudLayers();return true;}
   catch(err){$('cloudStatus').textContent=err.message;return false;}
 }
 $('fitCloud').onclick=()=>{
@@ -1172,24 +1195,45 @@ $('fitCloud').onclick=()=>{
 };
 $('applyCloud').onclick=placeCloud;
 $('cloudRef').onchange=placeCloud;
-function importCloud(parsed,name){
+function refreshCloudLayers(){
+  const visible=[];
+  for(const [key,box,status] of [['upper','showUpper','upperCount'],['lower','showLower','lowerCount']]){
+    const layer=cloudLayers[key];
+    $(status).textContent=layer?layer.name+' · '+layer.points.length.toLocaleString('es')+
+      ' conservados de '+layer.count.toLocaleString('es')+' leídos':'Sin cargar';
+    if(layer?.placed && $(box).checked)visible.push(layer.placed);
+  }
+  cloud=visible.length===1?visible[0]:visible.flat();
+  simplified=[];
   const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
-  for(const {p} of parsed)for(let i=0;i<3;i++){min[i]=Math.min(min[i],p[i]);max[i]=Math.max(max[i],p[i]);}
-  cloud=parsed;simplified=[];
-  cloudBounds=[min[0],max[0]].flatMap(x=>[min[1],max[1]].flatMap(y=>[min[2],max[2]].map(z=>[x,y,z])));
-  if(!model||cloudAlone){
-    model={huecos:[],escenarios:[{id:'Nube de puntos',triangulos_opacos:[]}],observadores:[]};
+  for(const {p} of cloud)for(let i=0;i<3;i++){min[i]=Math.min(min[i],p[i]);max[i]=Math.max(max[i],p[i]);}
+  cloudBounds=cloud.length?[min[0],max[0]].flatMap(x=>[min[1],max[1]].flatMap(y=>[min[2],max[2]].map(z=>[x,y,z]))):[];
+  if(!model && cloud.length){
+    model={huecos:[],escenarios:[{id:'Nube de puntos',triangulos_opacos:[],solo_referencia:true}],observadores:[]};
     cloudAlone=true;
-    $('model').textContent=name;$('modelBadge').textContent=name;
+    $('model').textContent='Nube de puntos';$('modelBadge').textContent='Nube de puntos';
     $('scene').replaceChildren(new Option('Nube de puntos',0));$('target').replaceChildren();$('station').replaceChildren(new Option('Posición libre',''));
     $('level').value='';
     ['x','y','z'].forEach((id,i)=>{$(id).value=(min[i]+max[i])/2;});
-    view='axon';zoom=1;pan=[0,0];loadSaved({points:parsed},name);changes();
+    view='axon';changes();
   }
-  $('cloudMode').value='points';
-  $('cloudStatus').textContent=name+' · '+parsed.length.toLocaleString('es')+' puntos. Usa el mismo sistema XYZ que el modelo para superponerlos.';
+  $('cloudMode').value=cloud.length?'points':'off';
+  $('cloudStatus').textContent=cloud.length.toLocaleString('es')+' puntos disponibles en las capas visibles.';
   draw();
 }
+function reprojectCloudLayers(){
+  const prior=activeLayer;
+  for(const key of Object.keys(cloudLayers)){
+    if(!cloudLayers[key])continue;
+    if(key!==activeLayer)selectCloudLayer(key);
+    if($('cloudRef').value==='absolute')placeCloud();
+  }
+  if(activeLayer!==prior)selectCloudLayer(prior);
+}
+$('cloudActive').onchange=()=>selectCloudLayer($('cloudActive').value);
+$('showUpper').onchange=refreshCloudLayers;
+$('showLower').onchange=refreshCloudLayers;
+$('cloudDensity').onchange=draw;
 let recapProject=null, scanFiles=new Set();
 function reportRecap(){
   if(!recapProject)return;
@@ -1232,18 +1276,23 @@ $('rcsFiles').onchange=e=>{
   e.target.value='';
 };
 $('openCloud').onclick=()=>$('cloudFile').click();
+$('openLower').onclick=()=>$('lowerFile').click();
 $('cloudDemo').onclick=()=>{
-  const points=[];
-  for(let i=0;i<125;i++)for(let j=0;j<90;j++){
-    const y=i*.04-2.5,z=j*.035;
-    if(Math.abs(y)<.8 && z>.5 && z<2.1)continue;
-    points.push({p:[4.3+.008*Math.sin(i+j),y,z],rgb:[120+i,145,200-j]});
+  beginLoad('Nubes sintéticas');
+  view='axon';
+  for(const key of ['upper','lower']){
+    const upper=key==='upper', points=[];
+    for(let i=0;i<100;i++)for(let j=0;j<90;j++){
+      const y=i*.04-2,z=j*.035+(upper?5:0);
+      if(Math.abs(y)<.8 && j>15 && j<65)continue;
+      points.push({p:[4.3+.008*Math.sin(i+j),y,z],rgb:upper?[120+i,145,200-j]:[185,155,100+j]});
+    }
+    cloudLayers[key]={points,placed:points,name:upper?'Ejemplo planta 2':'Ejemplo planta baja',count:points.length};
   }
-  beginLoad('Nube sintética');
-  view='axon';$('cloudRef').value='relative';cloudSource={points,name:'Nube sintética'};
-  const ready=placeCloud();finishLoad(ready?points.length.toLocaleString('es')+' puntos preparados':$('cloudStatus').textContent,!ready);
+  selectCloudLayer('upper');$('showUpper').checked=$('showLower').checked=true;refreshCloudLayers();
+  finishLoad(cloud.length.toLocaleString('es')+' puntos preparados en dos capas');
 };
-$('cloudFile').onchange=async e=>{
+async function loadCloudFile(e,key){
   const file=e.target.files[0];if(!file)return;
   beginLoad(file.name);
   try{
@@ -1251,20 +1300,24 @@ $('cloudFile').onchange=async e=>{
     if(!pts&&file.size>32*1024*1024)throw Error('Este formato admite hasta 32 MB. Para una nube grande, utiliza PTS.');
     let points,count;
     if(pts){
-      ({points,count}=await readLargePTS(file));
+      ({points,count}=await readLargePTS(file,Number($('cloudCapacity').value)));
     }else{
       const contents=await readWithProgress(file,'text');
       stageLoad('Preparando puntos y colores');await nextPaint();
       points=parseCloud(contents);count=points.length;
     }
     stageLoad('Preparando la vista');await nextPaint();
-    cloudSource={points,name:file.name};
-    if(!placeCloud())throw Error($('cloudStatus').textContent);
-    const result=points.length.toLocaleString('es')+' puntos preparados'+(count>points.length?' de '+count.toLocaleString('es')+' leídos (muestra)':'');
-    finishLoad(result);
+    if(key!==activeLayer)selectCloudLayer(key);
+    const next={points,name:file.name,count,placed:transformedCloud(points)};
+    cloudLayers[key]=cloudSource=next;
+    $(key==='upper'?'showUpper':'showLower').checked=true;
+    refreshCloudLayers();
+    finishLoad(points.length.toLocaleString('es')+' puntos preparados'+(count>points.length?' de '+count.toLocaleString('es')+' leídos (muestra)':''));
   }catch(err){$('cloudStatus').textContent=err.message;finishLoad(err.message,true);}
   finally{e.target.value='';}
-};
+}
+$('cloudFile').onchange=e=>loadCloudFile(e,'upper');
+$('lowerFile').onchange=e=>loadCloudFile(e,'lower');
 $('cloudMode').onchange=()=>{
   if($('cloudMode').value==='planes'&&!simplified.length){
     $('cloudMode').value=cloud.length?'points':'off';
@@ -1579,7 +1632,7 @@ canvas.onpointerdown=e=>{
     $('originE').value=east.toFixed(4);$('originN').value=north.toFixed(4);
     pickOrigin=false;$('pickOrigin').setAttribute('aria-pressed','false');
     $('orthoStatus').textContent='Origen local: E '+east.toFixed(3)+' m · N '+north.toFixed(3)+' m.';
-    if(cloudSource&&$('cloudRef').value==='absolute')placeCloud();
+    reprojectCloudLayers();
     draw();return;
   }
   if(e.button===0&&nearAim(px,py)){
