@@ -346,7 +346,7 @@ function adjustCone(x,y){
 }
 function stationName(point,index){return point.id || 'Punto '+(index+1);}
 
-let coneEdges=[], hoveredEdge=null, coneDrag=false;
+let coneEdges=[], hoveredEdge=null, coneDrag=false, eyeMark=null, observerDrag=null, frameBounds=null;
 function changes(){
   hoverPoint=null;hoveredEdge=null;hideHelp();
   results=null; panorama=null; $('export').disabled=true; $('summary').textContent='';
@@ -490,7 +490,8 @@ function draw(){
       bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
       bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
     }
-    const [x0,y0,x1,y1]=bounds, scale=zoom*Math.min((w-70)/Math.max(x1-x0,1),(h-65)/Math.max(y1-y0,1));
+    frameBounds=observerDrag?.bounds||bounds;
+    const [x0,y0,x1,y1]=frameBounds, scale=zoom*Math.min((w-70)/Math.max(x1-x0,1),(h-65)/Math.max(y1-y0,1));
     const ox=w/2-scale*(x0+x1)/2+pan[0], oy=h/2+scale*(y0+y1)/2+pan[1];
     project=q=>{const [x,y]=axes(q);return [ox+x*scale,oy-y*scale];};
     unproject=(x,y)=>[(x-ox)/scale,(oy-y)/scale];
@@ -567,8 +568,8 @@ function draw(){
       }
     }
   }
-  if(panorama && !camera){
-    const target=view==='plan'?panorama.plan:panorama.rays;
+  if((panorama||observerDrag&&panoramic) && !camera){
+    const target=panorama?(view==='plan'?panorama.plan:panorama.rays):[];
     const fan=coneRays(target);
     const stride=view==='plan'?1:Math.max(1,Math.ceil(fan.length/700));
     for(let i=0;i<fan.length;i+=stride){
@@ -625,7 +626,7 @@ function draw(){
       ctx.strokeStyle='#fff';ctx.stroke();
     }
   }
-  if(!camera){const q=project(p);ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#d97129';ctx.fill();}
+  if(!camera){const q=project(p);if(view==='plan')eyeMark=q;ctx.beginPath();ctx.arc(...q,5,0,2*Math.PI);ctx.fillStyle='#d97129';ctx.fill();}
   $('message').textContent=names[view]+' · '+({plan:panorama?'Corte horizontal del cono. Arrastra un borde o usa la rueda para cambiar su apertura.':'Acerca el cursor a un punto para ver sus coordenadas. Pulsa para observar desde allí.',elev:'Pulsa para fijar la cota Z. Proyección del modelo completo.',axon:'Arrastra para girar en tres ejes. Doble clic para volver a la orientación inicial.',eye:mouseLook?'Mueve el ratón sobre el visor. Haz clic de nuevo o pulsa Esc para salir.':'Arrastra para girar o activa Orientar con el ratón.'}[view]);
 }
 views.forEach(b=>b.onclick=()=>{hoverPoint=null;hideHelp();view=b.dataset.view;face=view==='plan'?'top':'front';cubeOrientation='';mouseLook=false;lastPointer=null;draw();});
@@ -752,7 +753,7 @@ document.addEventListener('keydown',e=>{
 });
 canvas.onpointerleave=()=>{
   lastPointer=null;
-  if(coneDrag)return;
+  if(coneDrag||observerDrag)return;
   if(view==='plan'){hoverPoint=null;hoveredEdge=null;canvas.style.cursor='';hideHelp();draw();}
 };
 for(const id of ['scene','level','z','base','rise','step','radius','angleStep']) $(id).oninput=changes;
@@ -1161,6 +1162,10 @@ canvas.onpointerdown=e=>{
   const rect=canvas.getBoundingClientRect();
   if(view==='plan'&&e.button===0){
     const x=e.clientX-rect.left,y=e.clientY-rect.top;
+    if(unproject && eyeMark && Math.hypot(x-eyeMark[0],y-eyeMark[1])<=11){
+      observerDrag={x,y,inverse:unproject,marks:stationMarks.slice(),moved:false,point:null,bounds:frameBounds};
+      canvas.style.cursor='grabbing';hideHelp();canvas.setPointerCapture(e.pointerId);return;
+    }
     if(!nearestStation(x,y)&&nearConeEdge(x,y)!==null){
       coneDrag=true;hideHelp();canvas.style.cursor='ew-resize';canvas.setPointerCapture(e.pointerId);return;
     }
@@ -1181,6 +1186,25 @@ canvas.onpointerdown=e=>{
   }
 };
 canvas.onpointermove=e=>{
+  if(observerDrag){
+    const rect=canvas.getBoundingClientRect();
+    const x=e.clientX-rect.left,y=e.clientY-rect.top;
+    if(!observerDrag.moved && Math.hypot(x-observerDrag.x,y-observerDrag.y)<4)return;
+    observerDrag.moved=true;
+    const mark=observerDrag.marks.reduce((best,p)=>{
+      const d=Math.hypot(x-p.x,y-p.y);
+      return d<best.d?{d,index:p.index}:best;
+    },{d:14,index:null});
+    observerDrag.point=mark.index;
+    const [wx,wy]=observerDrag.inverse(x,y);
+    const chosen=mark.index===null?null:model.observadores[mark.index];
+    $('station').value=chosen?String(mark.index):'';
+    $('x').value=chosen?chosen.ojo[0]:wx.toFixed(4);
+    $('y').value=chosen?chosen.ojo[1]:(face==='bottom'?-wy:wy).toFixed(4);
+    results=null;panorama=null;$('export').disabled=true;
+    draw();
+    return;
+  }
   if(coneDrag){
     const rect=canvas.getBoundingClientRect();
     adjustCone(e.clientX-rect.left,e.clientY-rect.top);
@@ -1189,6 +1213,12 @@ canvas.onpointermove=e=>{
   if(view==='plan' && model && unproject && !e.buttons){
     const rect=canvas.getBoundingClientRect();
     const px=e.clientX-rect.left,py=e.clientY-rect.top;
+    const onEye=eyeMark && Math.hypot(px-eyeMark[0],py-eyeMark[1])<=11;
+    if(onEye){
+      canvas.style.cursor='grab';
+      showHelp(null,e.clientX,e.clientY,'Arrastra el punto de mira. Suéltalo en una posición libre o cerca de un punto de la matriz.');
+      return;
+    }
     const mark=nearestStation(px,py);
     const index=mark?.index??null;
     const edge=mark?null:nearConeEdge(px,py);
@@ -1225,7 +1255,20 @@ canvas.onpointermove=e=>{
   if(!mouseLook) drag=position;
   reportCone();draw();
 };
-canvas.onlostpointercapture=()=>{drag=null;if(coneDrag){coneDrag=false;hoveredEdge=null;draw();}};
+canvas.onlostpointercapture=()=>{
+  if(observerDrag){
+    const {moved,point}=observerDrag;
+    observerDrag=null;canvas.style.cursor='';
+    if(moved){
+      selectedSaved=null;renderSaved();
+      if(point!==null){
+        const position=model.observadores[point].ojo;
+        $('level').value='';$('z').value=position[2];
+      }
+      changes();run();
+    }
+  }
+  drag=null;if(coneDrag){coneDrag=false;hoveredEdge=null;draw();}};
 canvas.ondblclick=e=>{
   if(view==='axon'){e.preventDefault();resetOrbit();}
   if(view==='eye' && eyeStart){
